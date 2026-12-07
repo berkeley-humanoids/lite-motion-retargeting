@@ -79,7 +79,7 @@ class GoalCommand(CommandTerm):
         super().__init__(cfg, env)
         self.robot = env.scene[cfg.entity_name]
         library = np.load(cfg.library)
-        tensor = lambda key: torch.tensor(library[key], device=self.device)  # noqa: E731
+        tensor = lambda key: torch.tensor(library[key], device=self.device)
         self.goal_pos0, self.goal_quat0 = tensor("goal_pos"), tensor("goal_quat")
         self.ref_joint_pos, self.ref_joint_vel = tensor("joint_pos"), tensor("joint_vel")
         self.root_lin_vel, self.root_ang_vel = tensor("root_lin_vel"), tensor("root_ang_vel")

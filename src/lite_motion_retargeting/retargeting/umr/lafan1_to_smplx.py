@@ -30,7 +30,7 @@ package = types.ModuleType("general_motion_retargeting")
 package.__path__ = [str(root)]
 sys.modules["general_motion_retargeting"] = package
 
-import smplx  # noqa: E402
+import smplx
 
 #: The betas of the body that UMR builds.
 BETAS: int = 10

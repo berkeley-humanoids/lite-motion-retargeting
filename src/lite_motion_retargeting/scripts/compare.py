@@ -31,7 +31,13 @@ from .. import DATASET_ROOT
 from ..kinematics import planted, resample_poses
 from ..retargeting import Models, human_planted, load_models
 from ..retargeting.ik.human import calibrate, goals
-from ..retargeting.metrics import contact_iou, fidelity, motion_samples, statistic, summarize
+from ..retargeting.metrics import (
+    contact_iou,
+    fidelity,
+    motion_samples,
+    statistic,
+    summarize,
+)
 from ..retargeting.umr import UMR_TURNS, read_umr, umr_model, umr_path
 from ..robots import FEET, lite_model_hash
 from ..sources import SOURCES, clip_key, clips, motion_name

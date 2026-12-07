@@ -19,7 +19,12 @@ A source with objects also writes its objects into the layers, repaired in the h
 retarget of such a source runs in the scaled room of its capture.
 
 A segment whose layers exist and whose spans the span table holds is skipped, so a run that
-stopped can run again. The segments that fail go to ``failed.txt``, with their errors.
+stopped can run again. ``--keep`` adds the robot layers to a dataset and leaves its base and human
+layers as they are:
+
+    uv run convert --source lafan1bvh --out motion_rrd/lafan1 --layers retargeted s0 viz --keep
+
+The segments that fail go to ``failed.txt``, with their errors.
 """
 
 import hashlib
@@ -105,6 +110,7 @@ class Job(NamedTuple):
     val: float
     test: float
     method: str
+    keep: bool
 
 
 def segment_id(source: str, path: Path) -> str:
@@ -144,7 +150,6 @@ def _worker_convert(job: Job) -> tuple[str | None, list[dict]]:
 def convert_segment(job: Job) -> list[dict]:
     """Write the layers of the segment of one take, and return the span rows of its human layer."""
     source = SOURCES[job.source]
-    base = source.read_base(job.path)
     loaded = source.load(job.path)
     objects = source.load_objects(job.path) if source.load_objects else None
     repaired = None if objects is None else repair_objects(objects, loaded)
@@ -163,12 +168,24 @@ def convert_segment(job: Job) -> list[dict]:
         "version": VERSION,
     }
 
+    if not (job.keep and all(layer_path(job.out, layer, job.segment).exists() for layer in ("base", HUMAN))):
+        write_source_layers(job, loaded, objects, repaired, labels, motion)
+    if any(layer in job.layers for layer in ROBOT_LAYERS):
+        write_robot_layers(job, loaded, repaired, labels, motion)
+    return human_spans(job.segment, loaded, repaired, labels.trials)
+
+
+def write_source_layers(
+    job: Job, loaded: HumanClip, objects: Objects | None, repaired: Objects | None, labels: Labels, motion: dict
+) -> None:
+    """Write the base and human layers of a segment."""
+    base = SOURCES[job.source].read_base(job.path)
     # The loader drops NaN frames at the start of a take, so the base layer starts where the
     # first whole frame is.
     broken = np.any([np.isnan(channel.reshape(len(channel), -1)).any(axis=1) for channel in base.channels.values()], axis=0)
     first = int(np.argmax(~broken))
     with open_layer(job.out, "base", job.segment, {"motion": motion}) as stream:
-        write_base(stream, base, first, frames, labels.text)
+        write_base(stream, base, first, len(loaded.pos), labels.text)
         if objects is not None:
             write_objects(stream, "base", objects, loaded.fps, {})
     with open_layer(job.out, HUMAN, job.segment, {"motion": motion}) as stream:
@@ -177,9 +194,6 @@ def convert_segment(job: Job) -> list[dict]:
             write_filled(stream, loaded.filled, loaded.fps)
         if repaired is not None:
             write_objects(stream, HUMAN, repaired, loaded.fps, {})
-    if any(layer in job.layers for layer in ROBOT_LAYERS):
-        write_robot_layers(job, loaded, repaired, labels, motion)
-    return human_spans(job.segment, loaded, repaired, labels.trials)
 
 
 def write_robot_layers(job: Job, loaded: HumanClip, objects: Objects | None, labels: Labels, motion: dict) -> None:
@@ -264,6 +278,7 @@ def convert(
     val: float = 0.05,
     test: float = 0.05,
     method: Literal["ik", "mesh"] = "mesh",
+    keep: bool = False,
 ) -> None:
     """Convert the takes of a source into the segments of the dataset at ``out``.
 
@@ -277,6 +292,8 @@ def convert(
         test: The fraction of groups in the test split.
         method: The retargeter of the robot layers: ``mesh`` (interaction mesh with rotation
             goals) or ``ik`` (rotation-copy IK).
+        keep: Keep the base and human layers of a segment that has both, and write only its
+            other layers. Use it to add the robot layers to a dataset.
     """
     if source not in LABELS:
         raise SystemExit(f"Cannot convert {source!r}: sources/labels.py labels only {sorted(LABELS)}.")
@@ -293,7 +310,7 @@ def convert(
     rows = read_spans(span_path)
     spanned = {row["rerun_segment_id"] for row in rows}
     jobs = [
-        Job(source, path, name, out, layers, val, test, method)
+        Job(source, path, name, out, layers, val, test, method, keep)
         for path, name in zip(paths, names, strict=True)
         if name not in spanned or not all(layer_path(out, layer, name).exists() for layer in layers)
     ]

@@ -1,35 +1,3 @@
-"""Upload Hub datasets from the store, and the motion browser that plays them.
-
-``hub.py`` lists the Hub datasets. Each Hub dataset repo mirrors the motions of its
-sources in ``dataset/``, with a directory per source in each layer, and holds its card.
-Beside the layers, ``web/`` holds the same motions in the form that the browser plays.
-``uv run retarget`` writes the store, and ``browser.py`` writes ``web/`` from it. This
-step only uploads them.
-
-The step first writes the repo as it will be into ``dataset/hub/<name>/``: hard links to
-the files of the store, the card, and ``web/``. Then it uploads that directory. A large
-upload goes up in several commits, and running the step again resumes it.
-
-The card is a template in ``cards/``. If the card has a ``<!-- motions -->`` marker, this
-step replaces the marker with a table that links each motion into the Rerun web viewer.
-
-The browser page, ``site/``, goes to a static Space. Its ``collections.json`` lists the
-``web/`` of each Hub dataset, as of the last commit to that repo. Thus the Space plays the
-same motions until the next publish. If ``site/`` holds the character of the page, the
-character goes to the Space too.
-
-Usage:
-    uv run publish --dry-run
-    uv run publish                    # every Hub dataset, then the page
-    uv run publish --datasets lafan1  # one Hub dataset, then the page
-    uv run publish --datasets         # only the page
-    uv run publish --clear            # also delete the other files in each repo
-
-To upload, log in with a token that can write to the namespace:
-
-    hf auth login          # or: export HF_TOKEN=hf_...
-"""
-
 import json
 import os
 import shutil
@@ -48,25 +16,19 @@ from ..hub import HUB_DATASETS, SPACE_CARD, SPACE_REPO_ID, VIEWER, repo_dir
 from ..sources import source_of
 from ..store import BASE_LAYER
 
-#: The directory of the browser data in a Hub dataset repo.
 WEB_DIR: str = "web"
 
-#: Where this step writes each Hub dataset repo before the upload, a directory per Hub
-#: dataset. It is in the store, so that it can hold hard links to the files of the store.
+# Hard links need the same file system, so the stage is in the store.
 STAGE_ROOT: Path = DATASET_ROOT / "hub"
 
-#: The Hub takes at most this many files in one directory of a repo.
 FOLDER_FILES: int = 10_000
 
-#: The files of the page. The Space gets its own ``collections.json``.
 PAGE_FILES: tuple[str, ...] = ("index.html", "app.js", "style.css")
 
-#: The character of the page. Git does not track it, so this step uploads it only if it is
-#: in ``site/``. A commit only adds files, so the Space keeps the character of an earlier
-#: publish.
+# Git does not track the character. A commit only adds files, so the Space keeps the
+# character of an earlier publish.
 CHARACTER: str = "character.vrm"
 
-#: The marker in a card that the motion index replaces.
 MOTIONS_MARKER: str = "<!-- motions -->"
 
 
@@ -78,13 +40,9 @@ def publish(
     """Upload ``datasets`` to their Hub repos, then the motion browser to its Space.
 
     Args:
-        datasets: The names in ``hub.HUB_DATASETS`` to upload. The default is every Hub
-            dataset. With ``--datasets`` and no name, only the page goes up.
-        clear: Delete each file in a Hub dataset repo that this upload does not replace. Use
-            this flag after you rename or remove a clip, to delete the old file.
-        dry_run: Print a summary of each upload, and upload nothing. The step still writes
-            the card and ``web/`` of each Hub dataset to ``dataset/hub/<name>/``, so you can
-            examine them first.
+        datasets: Names in ``hub.HUB_DATASETS``. With no name, only the page goes up.
+        clear: Delete the repo files that this upload does not replace.
+        dry_run: Write ``dataset/hub/<name>/`` and print a summary, but upload nothing.
     """
     unknown = sorted(set(datasets) - set(HUB_DATASETS))
     if unknown:
@@ -96,7 +54,6 @@ def publish(
 
 
 def publish_dataset(api: HfApi, name: str, clear: bool, dry_run: bool) -> None:
-    """Upload the motions of the Hub dataset ``name``, their browser data, and the card."""
     dataset = HUB_DATASETS[name]
     layers = sorted(path for path in DATASET_ROOT.glob("*/*.rrd") if source_of(path) in dataset.sources)
     motions = [path for path in layers if path.parent.name != BASE_LAYER]
@@ -123,7 +80,7 @@ def publish_dataset(api: HfApi, name: str, clear: bool, dry_run: bool) -> None:
     for repo_path, path in files.items():
         (stage / repo_path).parent.mkdir(parents=True, exist_ok=True)
         os.link(path, stage / repo_path)
-    # `DatasetCard` parses the YAML front matter, so a broken card fails here, not on the Hub.
+    # DatasetCard parses the front matter, so a broken card fails here, not on the Hub.
     card = dataset.card.read_text().replace(MOTIONS_MARKER, _motion_index(motions, dataset.repo_id))
     DatasetCard(card).save(stage / "README.md")
     build_site(sources=list(dataset.sources), out=stage / WEB_DIR)
@@ -139,13 +96,13 @@ def publish_dataset(api: HfApi, name: str, clear: bool, dry_run: bool) -> None:
         return
 
     api.create_repo(dataset.repo_id, repo_type="dataset", private=dataset.private, exist_ok=True)
-    # `create_repo` keeps the visibility of a repo that exists, so set it before the upload.
+    # create_repo does not change the visibility of a repo that exists.
     api.update_repo_settings(dataset.repo_id, repo_type="dataset", private=dataset.private)
     api.upload_folder(
         repo_id=dataset.repo_id,
         repo_type="dataset",
         folder_path=stage,
-        # The Hub keeps `.gitattributes`, which a repo needs, though the pattern matches it.
+        # The Hub keeps .gitattributes, though "*" matches it.
         delete_patterns="*" if clear else None,
         commit_message=f"Publish {len(layers)} layer files from Lite-Motion-Retargeting",
     )
@@ -153,12 +110,6 @@ def publish_dataset(api: HfApi, name: str, clear: bool, dry_run: bool) -> None:
 
 
 def publish_page(api: HfApi, dry_run: bool) -> None:
-    """Upload ``site/`` to the Space, with the ``web/`` of each Hub dataset as a collection.
-
-    A collection reads its Hub dataset at the last commit to the repo, so a later publish
-    cannot give the page packs that its index does not describe. A Hub dataset that is not
-    on the Hub yet has no collection.
-    """
     collections = []
     for name, dataset in HUB_DATASETS.items():
         try:
@@ -166,10 +117,11 @@ def publish_page(api: HfApi, dry_run: bool) -> None:
         except RepositoryNotFoundError:
             print(f"  {name}: {dataset.repo_id} is not on the Hub, so the page leaves it out")
             continue
+        # Pin the commit, so the index and the packs come from the same publish.
         url = f"https://huggingface.co/datasets/{dataset.repo_id}/resolve/{revision}/{WEB_DIR}/"
         collections.append({"url": url, "private": True} if dataset.private else {"url": url})
 
-    # The card links the public Hub datasets, so that the Hub lists the Space on their pages.
+    # The Hub lists the Space on the page of each dataset that the card links.
     card = SpaceCard(SPACE_CARD.read_text())
     card.data.datasets = [dataset.repo_id for dataset in HUB_DATASETS.values() if not dataset.private]
     files = {
@@ -197,11 +149,6 @@ def publish_page(api: HfApi, dry_run: bool) -> None:
 
 
 def _motion_index(motions: list[Path], repo_id: str) -> str:
-    """Return a Markdown table of ``motions``, each row a link into the Rerun web viewer.
-
-    A row links the robot layer, which holds the geometry and the viewer layout. Thus the
-    one file opens as the robot, not as a bare entity tree.
-    """
     rows = ["| Motion | View |", "|---|---|"]
     for path in motions:
         url = (f"https://huggingface.co/datasets/{repo_id}/resolve/main/"
@@ -211,10 +158,8 @@ def _motion_index(motions: list[Path], repo_id: str) -> str:
 
 
 def _has_geometry(path: Path) -> bool:
-    """Return whether the robot layer in ``path`` holds the geometry of its robot."""
     return any("/visual_geometries/" in chunk.entity_path for chunk in RrdReader(path).stream())
 
 
 def main() -> None:
-    """Run :func:`publish` with the options on the command line."""
     tyro.cli(publish)

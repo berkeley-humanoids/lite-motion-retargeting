@@ -1,30 +1,3 @@
-"""The motions and the robot that the motion browser, ``site/index.html``, plays.
-
-The page is static, so any file server that answers range requests can host it, the
-Hugging Face Hub included. The page shows the robot layer of each motion in ``dataset/``.
-Training reads the same layer, so the page shows the motion that the robot tracks:
-
-    site/data/index.json.gz             the motions: name, source, category, length, ...
-    site/data/robot.json                the link tree of the URDF, and a mesh per visual
-    site/data/robot.bin                 those meshes: float32 xyz vertices, then uint32 triangles
-    site/data/packs/<source>-<n>.bin    the motions of a source, end to end
-
-For each motion, a pack holds float32 rows at the rate of the robot layer. Then it holds
-the rows of the busiest few seconds again, as the preview that a card plays. An index
-entry gives the location of each as ``[pack, offset, bytes]``, and the page reads it as a
-byte range. A file per motion would put more files in a Hub repo than the Hub accepts.
-
-A row is the pelvis position (xyz), the pelvis rotation (xyzw, the three.js order), then
-the angle of each joint that the motion moves. Most motions move the same joints, so an
-index entry names its joints by a position in ``joint_sets``. A joint that the entry does
-not name, such as a finger, stays at zero. A motion no longer than a preview has no
-preview, and its card plays the whole motion.
-
-An entry also names the joints that its source drives, by a position in ``active_sets``.
-The index lists the joints of each joint group in ``groups`` and of each Lite variant in
-``robots``. Thus the page can show which joints of each robot a motion can train.
-"""
-
 import gzip
 import json
 import os
@@ -49,13 +22,10 @@ from .store import BASE_LAYER, read_robot_layer
 
 SITE_DATA: Path = SITE_ROOT / "data"
 
-#: Seconds. A card loops this much of its motion, where the joints move most.
 PREVIEW_SECONDS: float = 4.0
 
-#: Bytes. A pack ends when the next motion would take it past this size.
 PACK_BYTES: int = 256 * 2**20
 
-#: The joint groups that the page names, each as a pattern that matches its joint names.
 GROUPS: dict[str, str] = {
     "Legs": r".*_(hip_.*|knee_pitch|ankle_pitch|ankle_roll)",
     "Ankle yaw": r".*_ankle_yaw",
@@ -66,7 +36,6 @@ GROUPS: dict[str, str] = {
     "Fingers": r".*_finger.*",
 }
 
-#: The Lite variants that a motion can train, by package name, with their names on the page.
 ROBOTS: dict[str, str] = {
     "lite_biped": "Lite Biped",
     "lite_bimanual": "Lite Bimanual",
@@ -80,11 +49,9 @@ def build(sources: list[str] | None = None, out: Path = SITE_DATA) -> None:
     """Write ``site/data/`` from the robot layer of ``dataset/``.
 
     Args:
-        sources: The keys of ``sources.SOURCES`` to include. The default is every source.
-            For a site that others can open, include only ``lafan1`` and the ``kimodo``
-            sources. The licenses of the other sources do not let you share their motions.
-        out: The directory to write. ``uv run publish`` writes its upload to a different
-            directory, so the local site keeps every source.
+        sources: Keys of ``sources.SOURCES``. The default is every source.
+            A public site can hold only kimodo, kimodolh2 and kimodolh3.
+        out: Output directory.
     """
     urdf = lite_urdf_path()
     robot = ET.parse(urdf).getroot().get("name")
@@ -96,13 +63,10 @@ def build(sources: list[str] | None = None, out: Path = SITE_DATA) -> None:
     paths = sorted(path for path in layer.glob("*.rrd") if source_of(path) in sources)
     if not paths:
         raise SystemExit(f"No motions of {sources} under {layer}. Run `uv run retarget`.")
-    # The page lists a source only if it has a motion to show.
     present = {source_of(path) for path in paths}
     sources = [source for source in sources if source in present]
 
-    # All of the data is derived, so a file that is already there is stale: start empty.
-    # site/data can be a link to another disk, and rmtree does not follow a link, so clear
-    # the target of the link.
+    # site/data can be a symlink, and rmtree does not follow a symlink.
     target = out.resolve()
     shutil.rmtree(target, ignore_errors=True)
     (target / "packs").mkdir(parents=True)
@@ -110,7 +74,6 @@ def build(sources: list[str] | None = None, out: Path = SITE_DATA) -> None:
 
     clips = {source: clip_paths(source) for source in sources}
     layer_joints: list[str] = []
-    # Each set maps to its position, in the order that the motions first use it.
     joint_sets: dict[tuple[int, ...], int] = {}
     active_sets: dict[tuple[int, ...], int] = {}
     motions = []
@@ -166,9 +129,8 @@ def build(sources: list[str] | None = None, out: Path = SITE_DATA) -> None:
         },
         "motions": motions,
     }
-    # The index of every source is tens of MB, and gzip makes it a few MB. The Hub serves
-    # a large file as stored, so the page decompresses it. With mtime=0, the same motions
-    # give the same bytes, and thus the same upload.
+    # The Hub serves the file as stored, so the page decompresses it. With mtime=0, the same
+    # motions give the same bytes.
     text = json.dumps(index, separators=(",", ":")).encode()
     (out / "index.json.gz").write_bytes(gzip.compress(text, compresslevel=9, mtime=0))
 
@@ -179,7 +141,7 @@ def build(sources: list[str] | None = None, out: Path = SITE_DATA) -> None:
 
 
 class Packs:
-    """Writes motions end to end into ``packs/`` under a directory, a run of packs per source."""
+    # A file per motion would exceed the file limit of a Hub repo.
 
     def __init__(self, out: Path) -> None:
         self.out = out
@@ -188,11 +150,6 @@ class Packs:
         self.size = 0
 
     def add(self, source: str, data: bytes) -> list[int]:
-        """Write ``data``, and return its location as ``[pack, offset, bytes]``.
-
-        A pack holds only one source, so a server can serve the motions of a source without
-        the others.
-        """
         if source != self.source or self.size + len(data) > PACK_BYTES:
             count = sum(name.startswith(f"packs/{source}-") for name in self.names)
             self.names.append(f"packs/{source}-{count:03d}.bin")
@@ -206,26 +163,15 @@ class Packs:
 
 
 def export_motion(path: Path, robot: str) -> dict:
-    """Read the motion in ``path``, and return its index fields and its bytes.
-
-    The caller removes the fields that are not for the index. ``rows`` holds the bytes of
-    the motion, and ``preview`` holds the bytes of its preview, or None if the motion is no
-    longer than a preview. ``joint_names`` lists the joints of the layer. ``joints`` lists
-    the joints that move, and ``active`` lists the joints that the source drives, both as
-    positions in ``joint_names``.
-    """
     layer = read_robot_layer(path, robot)
     fps, names = int(layer["fps"]), list(layer["joint_names"])
-    # A layer older than its active_joint_names comes from a G1 source.
+    # A layer without active_joint_names comes from a G1 source.
     active = layer["active"] or G1_DRIVEN
-    # The pelvis goal is the base where the retarget placed the robot. The page takes the
-    # rotation as xyzw, the three.js order.
+    # The pelvis goal is the solved base pose. The page reads xyzw, the three.js order.
     pelvis = layer["bodies"].index("pelvis")
     rows = np.hstack([layer["goal_pos"][:, pelvis], layer["goal_quat"][:, pelvis, [1, 2, 3, 0]], layer["joint_pos"]])
-    # A joint that stays at zero, such as a finger, adds bytes and no motion.
     moving = np.flatnonzero(np.abs(rows[:, 7:]).max(axis=0) > 0.0)
     rows = np.hstack([rows[:, :7], rows[:, 7 + moving]])
-    # The preview is the window in which the joints travel furthest.
     window = round(PREVIEW_SECONDS * fps)
     preview = None
     if len(rows) > window:
@@ -249,7 +195,6 @@ def export_motion(path: Path, robot: str) -> dict:
 
 
 def read_source_fps(path: Path) -> int | None:
-    """Return the rate of the source clip from its base layer, or None if the store has none."""
     if not path.exists():
         return None
     for chunk in RrdReader(path).stream():
@@ -259,11 +204,8 @@ def read_source_fps(path: Path) -> int | None:
 
 
 def clip_paths(source: str) -> dict[str, str]:
-    """Map each motion name of ``source`` to the path of its clip, from the cache.
-
-    A motion name flattens the path of its clip, so only the downloaded source keeps the
-    folders that give the category. The map leaves out each clip that is not in the cache.
-    """
+    # A motion name flattens the path of its clip. Only the cache keeps the folders that give
+    # the category.
     return {
         motion_name(source, path): clip_key(source, path)
         for path in clip_dir(source).glob(SOURCES[source].clip_glob)
@@ -271,15 +213,8 @@ def clip_paths(source: str) -> dict[str, str]:
 
 
 def category(clip: str) -> str:
-    """Return the category of a clip.
-
-    A taxonomy of numbered folders, such as the one of MotionDecode, gives its section at
-    the second level: ``1.14.Dance_and_Performance/1.14.5.Ballet/...`` gives ``Ballet``. A
-    clip one level deep, ``4. Martial_Arts/...``, gives ``Martial arts``. Otherwise the top
-    folder is the category: ``CMU/07/07_01`` gives ``CMU``, and
-    ``bowing_forward/episode_00001`` gives ``Bowing forward``. A flat LAFAN1 take,
-    ``fallAndGetUp2_subject3``, gives the action at the start of its name, ``Fall and get up``.
-    """
+    # "1.14.Dance_and_Performance/1.14.5.Ballet/x" gives "Ballet". "4. Martial_Arts/x" gives
+    # "Martial arts". "CMU/07/07_01" gives "CMU". "fallAndGetUp2_subject3" gives "Fall and get up".
     folders = clip.split("/")[:-1]
     numbered = [folder for folder in folders[:2] if re.match(r"\d+(\.\d+)*\.\s*[A-Za-z]", folder)]
     if numbered:
@@ -292,14 +227,7 @@ def category(clip: str) -> str:
 
 
 def write_robot(urdf: Path, out: Path) -> float:
-    """Write ``robot.json`` and ``robot.bin`` from a URDF, and return the mesh size in MB.
-
-    ``robot.bin`` holds each visual mesh in the frame of its link, with its repeated vertices
-    merged, so the page places the mesh with the pose of the link alone. The page shades the
-    mesh flat, as an STL implies with its normal per face.
-    """
     root = ET.parse(urdf).getroot()
-    # A visual can name a material that the URDF defines once, at the top level.
     materials = {material.get("name"): material for material in root.findall("material")}
     blocks: list[bytes] = []
     offset = 0
@@ -351,7 +279,6 @@ def write_robot(urdf: Path, out: Path) -> float:
 
 
 def _origin(element: ET.Element | None) -> tuple[np.ndarray, np.ndarray]:
-    """Return the ``xyz`` and ``rpy`` of a URDF origin, which are zero by default."""
     if element is None:
         return np.zeros(3), np.zeros(3)
     return (
@@ -361,7 +288,6 @@ def _origin(element: ET.Element | None) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _color(material: ET.Element | None, materials: dict[str, ET.Element]) -> list[float]:
-    """Return the RGBA of a visual's material, inline or by name, or light grey without one."""
     if material is not None and material.find("color") is None:
         material = materials.get(material.get("name"))
     if material is None or material.find("color") is None:
@@ -370,7 +296,6 @@ def _color(material: ET.Element | None, materials: dict[str, ET.Element]) -> lis
 
 
 def _read_stl(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """Read a binary STL as merged ``(V, 3)`` vertices and ``(F, 3)`` vertex indices."""
     count = int(np.fromfile(path, dtype="<u4", count=1, offset=80)[0])
     if path.stat().st_size != 84 + 50 * count:
         raise SystemExit(f"{path}: not a binary STL. Export the mesh as binary.")

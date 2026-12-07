@@ -1,11 +1,4 @@
-"""Write ``manifest.json`` beside the motions of a UMR run, to record what made them.
-
-The manifest holds the ``robots.model_hash`` of the robot model that UMR read, the commit of
-UMR, and both configs. UMR names its caches after the robot and the betas, not the geometry,
-so the manifest is the only record of the model. ``uv run compare`` stops if the run used
-another model of Lite Pro than the installed one.
-
-Usage, in the clone of UMR, after the run:
+"""Usage, in the UMR clone:
     uv run --project <this repo> python -m lite_motion_retargeting.retargeting.umr.manifest \\
         <robot config> <batch config> <motion dir>
 """

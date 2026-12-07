@@ -1,20 +1,11 @@
-// The motion browser. One three.js scene holds two figures that can play a motion: the robot
-// of the URDF, and a VRM character. The cards and the viewer each pose the figure on show and
-// draw it in turn, so the page loads each model only once.
-//
-// uv run build-site writes a collection of motions: a folder with index.json.gz, the
-// robot and the packs. collections.json lists the collections that the page shows: data/
-// beside the page, or folders on the Hugging Face Hub. A motion is a byte range of a pack,
-// with float32 rows of [pelvis xyz, pelvis quaternion xyzw, then the angle of each joint
-// that its index entry lists]. character.vrm beside the page is the character. Without it,
-// the page shows only the robot.
+// The cards and the viewer draw one scene in turn, so the page loads each model once.
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 
-// The URDF and the motions are z-up, so the cameras are too.
+// The URDF and the motions are z-up.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 const COLLECTIONS = "collections.json";
@@ -25,15 +16,14 @@ const PAGE_SIZE = 48;
 const MAX_PIXEL_RATIO = 2;
 const FULL_MOTIONS_KEPT = 8;
 
-// Metres and radians. A camera aims at the mid-height of the Lite above its pelvis, from a
-// three-quarter front view, so a card frames the whole robot as it moves.
+// Metres and radians.
 const LOOK_HEIGHT = 0.64;
 const CARD_DISTANCE = 3.2;
 const VIEWER_DISTANCE = 3.8;
 const AZIMUTH = 0.6;
 const ELEVATION = 0.17;
 
-// The stage is the same room in either theme. These match --stage and --gold in style.css.
+// Match --stage and --gold in style.css.
 const STAGE_COLOR = 0x12233a;
 const GOLD = 0xe8a612;
 
@@ -49,15 +39,14 @@ async function fetchOk(url, headers = {}) {
 
 const fetchJson = async (url, headers) => (await fetchOk(url, headers)).json();
 
-// The Hub serves a large file as stored, so the index comes gzipped and the page unpacks it.
+// The Hub does not compress a large file, so the index is gzipped and the page unpacks it.
 async function fetchGzipJson(url, headers) {
   const body = (await fetchOk(url, headers)).body.pipeThrough(new DecompressionStream("gzip"));
   return new Response(body).json();
 }
 
-// The Hub answers each read of a file with a redirect to its CDN. The page reads a pack at
-// the CDN address of its last read, and goes back through the Hub when that address expires.
-const packAddresses = new Map();  // pack URL -> CDN URL
+// The Hub redirects each read to a CDN URL that expires. Reuse that URL until a read fails.
+const packAddresses = new Map();
 
 async function fetchRange(url, offset, bytes, headers) {
   const range = `bytes=${offset}-${offset + bytes - 1}`;
@@ -73,14 +62,11 @@ async function fetchRange(url, offset, bytes, headers) {
   return new Float32Array(await response.arrayBuffer());
 }
 
-// Fetch the rows of `entry` at `[pack, offset, bytes]`: its motion or its preview.
 function fetchRows(entry, [pack, offset, bytes]) {
   const collection = entry.collection;
   return fetchRange(`${collection.url}${collection.packs[pack]}`, offset, bytes, collection.headers);
 }
 
-// Load each collection that the visitor can read, and merge them into one index. A private
-// collection needs a signed-in visitor whose account can read it.
 async function loadCollections() {
   const listed = (await fetchJson(COLLECTIONS)).filter((collection) => !collection.private || session);
   const loaded = await Promise.allSettled(listed.map(async (collection) => {
@@ -110,7 +96,6 @@ async function loadCollections() {
     for (const entry of data.motions) {
       entry.collection = collection;
       entry.joints = data.joint_sets[entry.joint_set];
-      // An older index has no active_sets, so take the joints that move as the driven joints.
       entry.active = data.active_sets?.[entry.active_set] ?? entry.joints;
       merged.motions.push(entry);
     }
@@ -120,16 +105,15 @@ async function loadCollections() {
 
 // ── Sign in ──────────────────────────────────────────────────────────────────
 
-// A static Space with `hf_oauth: true` in its card defines the OAuth client of the sign-in.
-// Elsewhere the page has no sign-in, and shows only the public collections.
+// Only a static Space with `hf_oauth: true` in its card sets this.
 const oauthClient = window.huggingface?.variables?.OAUTH_CLIENT_ID;
-let session = null;  // { accessToken, accessTokenExpiresAt, userInfo } of a signed-in visitor
+let session = null;
 
 function readStorage(key) {
   try {
     return localStorage.getItem(key);
   } catch {
-    return null;  // a sandboxed frame or blocked site data refuses storage
+    return null;  // a sandboxed frame or blocked site data throws
   }
 }
 
@@ -142,7 +126,6 @@ function writeStorage(key, value) {
   }
 }
 
-// The session kept from an earlier visit, or the one the Hub just sent the visitor back with.
 async function restoreSession() {
   if (!oauthClient) return null;
   let result;
@@ -158,7 +141,7 @@ async function restoreSession() {
     } catch (error) {
       console.error(error);
     }
-    // The Hub accepts a code only once, so remove it before a reload sends it again.
+    // The Hub accepts a code once, so remove it before a reload sends it again.
     replaceUrl(location.pathname + location.hash);
     if (result) writeStorage(SESSION_KEY, JSON.stringify(result));
   }
@@ -171,7 +154,6 @@ async function restoreSession() {
 
 async function signIn() {
   const { oauthLoginUrl } = await import("@huggingface/hub");
-  // The Hub sends the visitor back to this page, without the hash of the open motion.
   location.href = await oauthLoginUrl({
     redirectUrl: location.origin + location.pathname,
     scopes: window.huggingface.variables.OAUTH_SCOPES,
@@ -208,13 +190,6 @@ function showAccount() {
 
 // ── Robot ────────────────────────────────────────────────────────────────────
 
-// A figure is a model that a clip can pose. The stage draws `object`. The clip puts `root` at
-// the pelvis, and sets each of `joints`, by robot joint name, with `setJoint(joint, value)`.
-// `posedBy` is the clip that posed the figure last. `update(clip, time)` applies the pose to
-// what the stage draws.
-
-// Build the link tree of robot.json, with the meshes of robot.bin. Each joint becomes two
-// groups: one fixed at the joint origin, and one inside it that the joint moves.
 function buildRobot(description, buffer) {
   const materials = new Map();
   const material = ([r, g, b]) => {
@@ -224,7 +199,7 @@ function buildRobot(description, buffer) {
         color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
         roughness: 0.55,
         metalness: 0.05,
-        // An STL has a normal per face, so the mesh has no vertex normals and is shaded flat.
+        // The STL meshes have no vertex normals.
         flatShading: true,
       }));
     }
@@ -273,20 +248,16 @@ function setJoint(joint, value) {
 // ── Character ────────────────────────────────────────────────────────────────
 
 // A VRM is y-up and faces +z, with its left along +x. The robot is z-up and faces +x, with
-// its left along +y. VRM_TO_ROBOT turns the VRM frame into the robot frame.
+// its left along +y.
 const VRM_TO_ROBOT = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
   new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0),
 ));
 const ROBOT_TO_VRM = VRM_TO_ROBOT.clone().invert();
 
-// Seconds. If a motion plays on by up to this much, the spring bones of the hair and the
-// clothes follow it. If it jumps further, or back, they start again from rest.
+// Seconds. A longer step, or a step back, resets the spring bones.
 const SPRING_STEP = 0.1;
 
-// The bones of the character, each with the robot joints that turn it, in the order that the
-// URDF chains them. Where the robot stacks yaw, pitch and roll joints at one point, the
-// character has one ball joint, and its bone takes all of them. The pelvis of the robot moves
-// the hips.
+// List the joints of each bone in the order that the URDF chains them.
 function characterBones() {
   const bones = {
     chest: ["waist_yaw", "waist_roll", "waist_pitch"],
@@ -299,8 +270,6 @@ function characterBones() {
     bones[`${side}UpperArm`] = [`${side}_shoulder_pitch`, `${side}_shoulder_roll`, `${side}_shoulder_yaw`];
     bones[`${side}LowerArm`] = [`${side}_elbow_pitch`];
     bones[`${side}Hand`] = [`${side}_wrist_yaw`, `${side}_wrist_roll`, `${side}_wrist_pitch`];
-    // Robot finger 1 is the thumb. A finger turns two ways at its knuckle, j1 and j2, then
-    // bends at j3 and j4.
     for (const [i, finger] of ["Thumb", "Index", "Middle", "Ring", "Little"].entries()) {
       const joint = (j) => `${side}_finger${i + 1}_j${j}`;
       const phalanges = finger === "Thumb" ? ["Metacarpal", "Proximal", "Distal"] : ["Proximal", "Intermediate", "Distal"];
@@ -312,9 +281,7 @@ function characterBones() {
   return bones;
 }
 
-// The axis of each robot joint with the robot at rest, in the frame of the character. At rest
-// both stand in a T-pose and face the same way, so a joint turns the bone of the character
-// about the same axis as the robot.
+// At rest, the robot and the character stand in a T-pose and face the same way.
 function restAxes(description) {
   const byChild = new Map(description.joints.map((joint) => [joint.child, joint]));
   const rotations = new Map([[description.root, new THREE.Quaternion()]]);
@@ -333,7 +300,6 @@ function restAxes(description) {
   return axes;
 }
 
-// Load the character, or return null if the page has none.
 async function loadVrm(url) {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
@@ -348,11 +314,8 @@ async function loadVrm(url) {
   }
 }
 
-// Build the character as a figure that takes the joint angles of the robot. Its bones turn on
-// the normalized rig of the VRM, where each bone at rest has no rotation in the frame of the
-// model. `sole` is the height of the lowest point of the robot at rest, relative to its
-// pelvis. The character puts its hip joints at about the same point as the robot, and its
-// soles at the same height.
+// On the normalized VRM rig, a bone at rest has no rotation in the model frame. `sole` is the
+// height of the lowest robot point at rest, relative to the pelvis.
 function buildCharacter(vrm, description, sole) {
   const humanoid = vrm.humanoid;
   const axes = restAxes(description);
@@ -360,7 +323,7 @@ function buildCharacter(vrm, description, sole) {
   const bones = [];
   for (const [name, chain] of Object.entries(characterBones())) {
     const node = humanoid.getNormalizedBoneNode(name);
-    if (!node) continue;  // a VRM may leave out the fingers
+    if (!node) continue;  // VRM finger bones are optional
     const turns = chain.filter((joint) => axes.has(joint)).map((joint) => {
       if (!joints.has(joint)) joints.set(joint, { angle: 0 });
       return { joint: joints.get(joint), axis: axes.get(joint) };
@@ -375,17 +338,17 @@ function buildCharacter(vrm, description, sole) {
   const offset = new THREE.Vector3(
     (hipJoints[0].xyz[0] + hipJoints[1].xyz[0]) / 2 - legsFromHips.x,
     (hipJoints[0].xyz[1] + hipJoints[1].xyz[1]) / 2 - legsFromHips.y,
-    sole + hips.position.y,  // a VRM stands with its soles at its origin
+    sole + hips.position.y,  // a VRM has its soles at its origin
   );
 
   const object = new THREE.Group();
   object.quaternion.copy(VRM_TO_ROBOT);
   object.add(vrm.scene);
   vrm.scene.traverse((node) => {
-    node.frustumCulled = false;  // a skinned mesh keeps the bounds of its rest pose
+    node.frustumCulled = false;  // a skinned mesh keeps its rest-pose bounds
     if (node.isMesh) node.castShadow = true;
   });
-  // Gravity pulls a spring bone along a world direction: -y for a VRM, -z on this stage.
+  // Spring-bone gravity is a world direction, -y for a VRM and -z on this stage.
   for (const joint of vrm.springBoneManager?.joints ?? []) joint.settings.gravityDir.applyQuaternion(VRM_TO_ROBOT);
 
   const root = new THREE.Object3D();
@@ -419,6 +382,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 const quatA = new THREE.Quaternion();
 const quatB = new THREE.Quaternion();
 
+// A row is the pelvis xyz, the pelvis quaternion xyzw, then the angle of each joint of the entry.
 class Clip {
   constructor(rows, entry, jointNames) {
     this.rows = rows;
@@ -427,10 +391,9 @@ class Clip {
     this.frames = rows.length / this.stride;
     this.duration = (this.frames - 1) / this.fps;
     this.names = entry.joints.map((i) => jointNames[i]);
-    this.targets = new Map();  // figure -> its joint for each joint of the clip
+    this.targets = new Map();
   }
 
-  // Pose `figure` at `time` seconds, interpolated between the two frames around it.
   pose(figure, time) {
     const f = THREE.MathUtils.clamp(time * this.fps, 0, this.frames - 1);
     const i = Math.floor(f);
@@ -439,9 +402,7 @@ class Clip {
     const p = i * this.stride;
     const q = Math.min(i + 1, this.frames - 1) * this.stride;
 
-    // The clip skips a joint that the figure does not have. A joint that the clip does not
-    // list is zero, but the clip that posed the figure last can have moved it, so a new clip
-    // sets each joint to zero first.
+    // A joint that the clip does not list is zero. The previous clip can leave it moved.
     if (!this.targets.has(figure)) this.targets.set(figure, this.names.map((name) => figure.joints.get(name) ?? null));
     const targets = this.targets.get(figure);
     if (figure.posedBy !== this) {
@@ -458,14 +419,13 @@ class Clip {
     figure.update(this, time);
   }
 
-  // The direction the pelvis faces at `time`, in radians about z from the world x axis.
+  // Radians about z, from the world x axis.
   heading(time) {
     const p = Math.round(THREE.MathUtils.clamp(time * this.fps, 0, this.frames - 1)) * this.stride;
     const [x, y, z, w] = this.rows.subarray(p + 3, p + 7);
     return Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
   }
 
-  // The pelvis path over the floor, as a line a few millimetres above it.
   track() {
     const step = Math.max(1, Math.floor(this.frames / 4000));
     const points = [];
@@ -500,8 +460,7 @@ function createStage(figures) {
   );
   scene.add(grid, floor, trail, ...figures.map((figure) => figure.object));
 
-  // Keep the floor, the grid and the shadow of the key light around the figure, so a motion
-  // can cross any distance. The grid moves in whole metres, so its lines stay in place.
+  // The grid moves in whole metres, so its lines stay in place.
   function center(x, y) {
     grid.position.set(Math.round(x), Math.round(y), 0.001);
     floor.position.set(x, y, 0);
@@ -511,9 +470,8 @@ function createStage(figures) {
   return { scene, trail, center };
 }
 
-// A grid of `step` cells over a `size` square of the floor, as one segment per cell edge.
-// A line that spans the whole floor runs behind the camera. Some renderers clip such a line
-// incorrectly, and the floor under the robot shows no grid.
+// Each cell edge is its own segment. Some renderers clip a long line incorrectly when it runs
+// behind the camera.
 function floorGrid(size, step, color) {
   const cells = Math.round(size / step);
   const points = [];
@@ -560,12 +518,10 @@ const elements = {
 };
 
 let index = null;
-const figures = {};  // "character" and "robot", each a figure
-let figure = null;   // the one on show
+const figures = {};
+let figure = null;
 let stage = null;
-const byName = new Map();  // motion name -> index entry
-// `categoryKey` is the picked category of one source, as "<source>:<category>", or null for
-// all. `drives` holds the joint groups that a motion must drive in full.
+const byName = new Map();
 const state = { query: [], sources: new Set(), drives: new Set(), categoryKey: null, sort: "name" };
 let filtered = [];
 let shown = 0;
@@ -574,9 +530,9 @@ let shown = 0;
 
 const cardRenderer = createRenderer(document.createElement("canvas"));
 const cardCamera = new THREE.PerspectiveCamera(30, 4 / 3, 0.1, 60);
-const cards = new Map();        // motion name -> card, kept across filters
-const cardOf = new WeakMap();   // card element -> card
-const posterQueue = new Set();  // cards to draw at rest
+const cards = new Map();
+const cardOf = new WeakMap();
+const posterQueue = new Set();
 let hovered = null;
 
 const cardObserver = new IntersectionObserver((records) => {
@@ -628,10 +584,8 @@ async function loadPreview(card) {
   if (card.clip || card.loading) return;
   card.loading = true;
   try {
-    // A motion no longer than a preview is its own preview.
     const rows = await fetchRows(card.entry, card.entry.preview ?? card.entry.motion);
     card.clip = new Clip(rows, card.entry, index.joint_names);
-    // A card rests on the middle of its preview, and plays on from there.
     card.time = card.clip.duration / 2;
     card.azimuth = card.clip.heading(card.time) + AZIMUTH;
     if (card.visible) posterQueue.add(card);
@@ -642,7 +596,7 @@ async function loadPreview(card) {
   }
 }
 
-// Free the pixels of a card far off screen. The card draws again when it comes back.
+// A canvas of zero size frees its pixels.
 function release(card) {
   posterQueue.delete(card);
   card.canvas.width = 0;
@@ -650,9 +604,6 @@ function release(card) {
   card.drawn = false;
 }
 
-// Pose the figure as the clip of the card has it, draw it, and copy the frame into the card.
-// `follow` is the fraction of the distance to the pelvis that the camera moves: 1 moves all
-// the way.
 function drawCard(card, follow) {
   const width = card.canvas.clientWidth;
   const height = card.canvas.clientHeight;
@@ -681,7 +632,6 @@ function drawCard(card, follow) {
   card.drawn = true;
 }
 
-// Draw the cards that wait for a still frame, for about 10 ms per frame of the page.
 function drawPosters() {
   const start = performance.now();
   for (const card of posterQueue) {
@@ -691,7 +641,6 @@ function drawPosters() {
   }
 }
 
-// Queue a new still frame for each visible card.
 function redrawCards() {
   for (const card of cards.values()) {
     if (card.visible) posterQueue.add(card);
@@ -751,8 +700,6 @@ function formatTotal(seconds) {
   return `${Math.round(seconds)} s`;
 }
 
-// A row of the filter rail. A `check` row toggles one of several options. Another row picks
-// one option.
 function filterRow(label, tally, pressed, check, onClick) {
   const button = document.createElement("button");
   button.type = "button";
@@ -766,13 +713,11 @@ function filterRow(label, tally, pressed, check, onClick) {
   return button;
 }
 
-// Add `key` to `set` if it is not there, or else remove it, and apply the filters again.
 function toggle(set, key) {
   if (!set.delete(key)) set.add(key);
   applyFilters();
 }
 
-// Apply the filters: redraw the source, drive and category lists, and start the grid again.
 function applyFilters() {
   const searched = index.motions.filter((entry) => state.query.every((word) => entry.haystack.includes(word)));
   elements.sources.replaceChildren(...Object.entries(index.sources).map(([key, source]) => {
@@ -786,9 +731,8 @@ function applyFilters() {
     return filterRow(title, tally, state.drives.has(title), true, () => toggle(state.drives, title));
   }));
 
-  // Each source has its own categories, so the list shows them by source.
   const matches = picked.filter((entry) => [...state.drives].every((title) => entry.drives.has(title)));
-  const tallies = new Map();  // category key -> motions
+  const tallies = new Map();
   for (const entry of matches) tallies.set(entry.categoryKey, (tallies.get(entry.categoryKey) ?? 0) + 1);
   if (state.categoryKey && !tallies.has(state.categoryKey)) state.categoryKey = null;
   const pick = (key) => () => {
@@ -840,8 +784,7 @@ function appendPage() {
     cardObserver.observe(card.element);
   }
   shown += page.length;
-  // A new observation reports the sentinel at once. Thus if the sentinel stays in view after
-  // a page, the next page loads too.
+  // A new observe() reports the sentinel at once, so a sentinel still in view loads the next page.
   moreObserver.unobserve(elements.more);
   if (shown < filtered.length) moreObserver.observe(elements.more);
 }
@@ -875,7 +818,7 @@ viewer.controls.minDistance = 0.8;
 viewer.controls.maxDistance = 14;
 viewer.controls.maxPolarAngle = THREE.MathUtils.degToRad(88);
 
-const motionCache = new Map();  // name -> promise of rows, the most recent last
+const motionCache = new Map();
 
 function loadMotion(entry) {
   if (!motionCache.has(entry.name)) {
@@ -909,7 +852,7 @@ async function openViewer(entry) {
     if (request === viewer.request) elements.loading.textContent = `This motion did not load: ${error.message}`;
     return;
   }
-  if (request !== viewer.request) return;  // the visitor opened another motion meanwhile
+  if (request !== viewer.request) return;
 
   const clip = new Clip(rows, entry, index.joint_names);
   viewer.clip = clip;
@@ -926,8 +869,7 @@ async function openViewer(entry) {
   elements.loading.hidden = true;
 }
 
-// Replace the URL without a reload. The hash names the open motion, so a link opens it. A
-// sandboxed frame can refuse the change.
+// A sandboxed frame can refuse the change.
 function replaceUrl(url) {
   try {
     history.replaceState(null, "", url);
@@ -945,7 +887,6 @@ function closeViewer() {
   viewer.returnFocus?.focus?.();
 }
 
-// Previous and Next walk the filtered grid, or every motion if the open motion is not in it.
 function neighbour(step) {
   const list = filtered.includes(viewer.entry) ? filtered : index.motions;
   return list[list.indexOf(viewer.entry) + step] ?? null;
@@ -962,7 +903,6 @@ function sourceRate(entry) {
   return `${entry.source_fps} Hz, resampled to ${entry.fps} Hz`;
 }
 
-// The joint groups that `entry` drives, in full or in part, and the groups that hold zero.
 function describeDrives(entry) {
   const active = new Set(entry.active);
   const driven = [];
@@ -979,7 +919,6 @@ function describeDrives(entry) {
   return `${total}: ${list(driven)}${rest}`;
 }
 
-// The number of joints of each Lite robot that `entry` drives.
 function describeRobots(entry) {
   const active = new Set(entry.active);
   return index.robots
@@ -1044,7 +983,7 @@ function resizeViewer() {
   const height = elements.canvas.clientHeight;
   if (!width || !height) return;
   const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-  // setSize rounds the canvas size down, so compare with the rounded-down size.
+  // setSize rounds the canvas size down.
   if (elements.canvas.width !== Math.floor(width * ratio) || elements.canvas.height !== Math.floor(height * ratio)) {
     viewer.renderer.setPixelRatio(ratio);
     viewer.renderer.setSize(width, height, false);
@@ -1067,8 +1006,6 @@ function tickViewer(dt) {
   }
   clip.pose(figure, viewer.time);
 
-  // Follow moves the camera and its target together, so the view angle that the visitor
-  // picked stays the same while the figure crosses the floor.
   const { x, y } = figure.root.position;
   if (elements.follow.checked) {
     const target = viewer.controls.target;
@@ -1136,7 +1073,6 @@ function openFromHash() {
   else if (!elements.viewer.hidden) closeViewer();
 }
 
-// Show the figure `name` on the stage, in the viewer and on every card.
 function showFigure(name) {
   figure = figures[name];
   for (const each of Object.values(figures)) each.object.visible = each === figure;
@@ -1190,8 +1126,8 @@ async function main() {
     );
     return;
   }
-  // Most motions share a few sets of driven joints, so find the groups of each set only once.
-  const drivesOf = new Map();  // driven joints -> the groups that they drive in full
+  // Motions share a few arrays of driven joints, so find the groups once per array.
+  const drivesOf = new Map();
   for (const entry of index.motions) {
     if (!drivesOf.has(entry.active)) {
       const active = new Set(entry.active);
@@ -1200,7 +1136,6 @@ async function main() {
         .map(({ title }) => title)));
     }
     entry.drives = drivesOf.get(entry.active);
-    // Two sources can share a category name, so the source is part of the key.
     entry.categoryKey = `${entry.source}:${entry.category}`;
     entry.haystack = [entry.name, entry.clip ?? "", entry.category, index.sources[entry.source].title]
       .join(" ").toLowerCase();
@@ -1208,7 +1143,6 @@ async function main() {
   }
   state.sources = new Set(Object.keys(index.sources));
 
-  // The character is on show unless this visitor picked the robot.
   const picked = readStorage(FIGURE_KEY);
   showFigure(figures[picked] ? picked : figures.character ? "character" : "robot");
   if (figures.character) {
@@ -1226,7 +1160,6 @@ async function main() {
     state.sort = elements.sort.value;
     applyFilters();
   });
-  // A wider or narrower grid changes the size of each card, and thus each still frame.
   new ResizeObserver(redrawCards).observe(elements.grid);
   applyFilters();
 

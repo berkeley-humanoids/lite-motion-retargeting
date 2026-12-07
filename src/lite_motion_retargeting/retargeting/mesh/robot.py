@@ -84,13 +84,24 @@ def sole_points(model: mujoco.MjModel, data: mujoco.MjData, side: str) -> dict[s
     return {name: rotation.T @ (point - position) for name, point in world.items()}
 
 
+def lite_spec() -> mujoco.MjSpec:
+    """Lite Pro without its visual geoms and meshes: the collidable geoms and the body inertials stay bit-identical."""
+    spec = mujoco.MjSpec.from_file(str(get_mjcf_path("lite_pro")))
+    for geom in [geom for geom in spec.geoms if geom.contype == 0 and geom.conaffinity == 0]:
+        spec.delete(geom)
+    used = {geom.meshname for geom in spec.geoms}
+    for mesh in [mesh for mesh in spec.meshes if mesh.name not in used]:
+        spec.delete(mesh)
+    return spec
+
+
 def build_model(objects: tuple[tuple[Path, float], ...]) -> mujoco.MjModel:
-    lite = mujoco.MjModel.from_xml_path(str(get_mjcf_path("lite_pro")))
+    lite = lite_spec().compile()
     data = mujoco.MjData(lite)
     mujoco.mj_forward(lite, data)
     points = {side: sole_points(lite, data, side) for side in SIDES}
 
-    spec = mujoco.MjSpec.from_file(str(get_mjcf_path("lite_pro")))
+    spec = lite_spec()
     for joint in [joint for joint in spec.joints if "finger" in joint.name]:
         spec.delete(joint)
     for actuator in list(spec.actuators):

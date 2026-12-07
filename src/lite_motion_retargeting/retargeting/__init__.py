@@ -63,6 +63,7 @@ from .ik.human import (
     solve_ik,
 )
 from .metrics import motion_metrics
+from .tpose import TPOSES, correct
 
 
 class Models(NamedTuple):
@@ -144,10 +145,12 @@ class Clip(NamedTuple):
 
 def retarget_clip(models: Models, source: str, path: Path) -> Clip:
     """Load one clip of ``source``, and retarget it with :func:`retarget_loaded`."""
-    return retarget_loaded(models, SOURCES[source].load(path))
+    return retarget_loaded(models, source, SOURCES[source].load(path))
 
 
-def retarget_loaded(models: Models, loaded: HumanClip | G1Clip, holding: np.ndarray | None = None) -> Clip:
+def retarget_loaded(
+    models: Models, source: str, loaded: HumanClip | G1Clip, holding: np.ndarray | None = None
+) -> Clip:
     """Run every step on one loaded clip, and pose the bodies that each layer holds.
 
     The base layer keeps the source as it is, at its own rate and in its own frame
@@ -157,11 +160,15 @@ def retarget_loaded(models: Models, loaded: HumanClip | G1Clip, holding: np.ndar
 
     ``holding`` ``(T, 2)`` tells, at the source rate, whether the left and the right hand of a
     human clip hold an object. With it, the clip retargets into the room of its capture
-    (``ik/human.py``), and the metrics add the hold gap.
+    (``ik/human.py``), and the metrics add the hold gap. A human clip first gets the T-pose
+    calibration of ``source`` (``tpose.py``).
     """
-    if isinstance(loaded, HumanClip):
-        return _retarget_human(models, loaded, holding)
-    return _retarget_g1(models, loaded)
+    if isinstance(loaded, G1Clip):
+        return _retarget_g1(models, loaded)
+    if source not in TPOSES:
+        raise ValueError(f"{source} has no T-pose constants in retargeting.tpose.TPOSES. Measure them with fit_tpose.")
+    loaded = correct(models.lite, calibrate(models.lite, loaded.rest).joints, loaded, TPOSES[source])
+    return _retarget_human(models, loaded, holding)
 
 
 def _retarget_g1(models: Models, clip: G1Clip) -> Clip:

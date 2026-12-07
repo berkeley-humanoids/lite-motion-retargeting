@@ -197,7 +197,7 @@ def write_robot_layers(job: Job, loaded: HumanClip, objects: Objects | None, lab
         holding = np.zeros((len(loaded.pos), 2), dtype=bool)
         if objects is not None:
             holding = np.stack([(objects.held_by & bit).any(axis=0) for bit in (1, 2)], axis=1)
-    retargeted = retarget_loaded(models, loaded, holding)
+    retargeted = retarget_loaded(models, job.source, loaded, holding)
 
     base_pos, base_quat = retargeted.goal_pos[:, 0], retargeted.goal_quat[:, 0]
     joints = body_joint_names(models.lite)

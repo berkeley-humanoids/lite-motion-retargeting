@@ -18,6 +18,7 @@ dependencies = [
     # Slerp, for the resample of the base rotation onto the output rate.
     "scipy>=1.11",
     "tqdm>=4.66",
+    "trimesh>=4",
     "tyro>=0.9",
 ]
 

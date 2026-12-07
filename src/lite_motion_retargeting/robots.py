@@ -9,6 +9,7 @@ import hashlib
 import importlib.metadata
 import json
 import re
+import xml.etree.ElementTree as ET
 from functools import cache
 from pathlib import Path
 
@@ -77,6 +78,13 @@ def lite_urdf_path() -> Path:
     one robot. They come from one asset package, and their joint and link names match.
     """
     return get_urdf_path("lite_pro")
+
+
+def lite_joint_speed_limits() -> dict[str, float]:
+    """Return the speed limit of each Lite Pro joint in rad/s, from the URDF, because the MJCF has none."""
+    urdf = ET.parse(lite_urdf_path()).getroot()
+    return {joint.get("name"): float(limit.get("velocity")) for joint in urdf.iter("joint")
+            if (limit := joint.find("limit")) is not None and limit.get("velocity") is not None}
 
 
 @cache

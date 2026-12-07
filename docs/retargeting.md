@@ -1,11 +1,12 @@
 # Retargeting
 
-This repo retargets motion to Lite Pro with three methods. Each method is a subpackage of `src/lite_motion_retargeting/retargeting/`:
+This repo retargets motion to Lite Pro with four methods. Each method is a subpackage of `src/lite_motion_retargeting/retargeting/`:
 
 | Method | Package | Command | What it does |
 |---|---|---|---|
 | IK | `ik/` | `uv run retarget` | The default. Per-frame inverse kinematics on every clip of a source. It writes the store, `dataset/`. |
 | ReActor | `reactor/` | `uv run reactor` | Tracks the goals of an IK store with a policy in physics, and writes a new store. See [ReActor](reactor.md). |
+| Interaction mesh | `mesh/` | None yet: call `retargeting.mesh.solver.solve` | Per-frame optimization that keeps the interaction mesh of the human with the floor or with objects, with rotation goals. A C++ core solves it. See [How the interaction mesh retargets a clip](#how-the-interaction-mesh-retargets-a-clip). |
 | UMR | `umr/` | Its own scripts | An outside kinematic retargeter that matches surface points of an SMPL-X body to the robot. It runs in an environment of its own. See [UMR](umr.md). |
 
 `retargeting/metrics.py` measures a motion of any method. `uv run compare` measures the methods on the same frames. See [Compare the methods](comparison.md).
@@ -35,6 +36,21 @@ The goals are the interface that all methods share. [ReActor](reactor.md) tracks
 **Driven joints.** A source drives only the Lite joints that it has data for, and every other joint holds its default, 0. A G1 source drives the 29 joints of `retargeting.ik.g1.G1_TO_LITE`, and has no neck, ankle yaw or fingers. A human source drives every joint between the pelvis and a link with a goal: 34 joints for LAFAN1, which has no fingers. The robot layer keeps the driven joints as `active_joint_names`. Thus, a motion with fewer driven joints can still train the robot that it covers, such as a G1 motion for the legs of the Lite Biped. The [motion browser](browser.md) shows the driven joints of each motion.
 
 The IK solves against the Lite Pro MJCF of `lite-description`, and the robot layer draws the URDF of the same package. Thus, a new version of `lite-description` gives new motions.
+
+## How the interaction mesh retargets a clip
+
+`retargeting.mesh.solver.solve` is the interaction-mesh retargeter of [OmniRetarget](https://omniretarget.github.io), as holosoma implements it in `InteractionMeshRetargeter` (Apache-2.0), with rotation goals and a swing-foot height term. It takes the human poses of `sources/human.py`, the planted mask of each foot, the scale, the frame rate, and the objects of the clip.
+
+1. **Scale and floor.** `solve` scales the human about the origin. Then it lifts the clip so that the lowest toe of the clip is on the floor. It returns this lift: the robot world is `scale * source + lift` along z. The objects get the same transform.
+2. **Interaction mesh.** Each frame tetrahedralizes the 19 human keypoints together with fixed points: a 15 x 15 grid on the floor over 2 m x 2 m, or 100 surface points per object. The Laplacian coordinate of each vertex is its offset from the mean of its neighbors. The robot keypoints aim at the Laplacian coordinates of the human mesh.
+3. **Per-frame optimization.** Each frame takes up to 10 steps, and the first frame 50. Each step solves a quadratic program (QP) with a trust region of 0.2. The cost holds the Laplacian error (weight 10), the change from the frame before (0.2), the rotation of the hands, head and chest, and of a foot while it swings (1), and the height of a swinging foot (100). The constraints are the joint limits, no penetration of the floor or of the objects, 2 cm between the links of `retargeting.mesh.robot.self_collision_pairs`, no slide of a planted foot, and the speed limit of each joint. If the QP is infeasible, the step drops the self-collision rows, then also the collision rows, as holosoma does.
+4. **C++ core.** `mesh/meshfast.cpp` solves the QPs with the Goldfarb-Idnani dual active-set method, and the trust region exactly. `mesh/delaunay.h` tetrahedralizes with exact predicates. The floor grid has fixed edges, so its tetrahedra do not change from frame to frame. The core takes about 1.2 ms per frame on one core, 266 times less than the Python reference.
+
+The first call compiles the core with `g++` against the MuJoCo library of the environment, into `.cache/meshfast/`. This needs Linux and `g++`.
+
+On the 177 LAFAN1 and RoboMoCap segments of the comparison, `solve` without the speed limits below gives bit-identical output to the reference implementation of the core. A test build of that implementation checked the optimality conditions of every QP and the Delaunay property of every tetrahedralization of these segments.
+
+After the first frame, no joint turns faster than the velocity limit of the Lite Pro URDF. The MJCF has no velocity field, so `robots.lite_joint_speed_limits` reads the URDF. On the 177 segments at 30 Hz, the limit binds in 2.7% of the frames, mostly at the knees and the neck. It changes the foot slide, the penetration, the limb angles, the rotation errors and the hand contact by 2% or less. The arm limits are 33 to 43 rad/s, so the limit does not stop a jump of the arm to another branch near the T-pose, where the shoulder pitch and the shoulder yaw of Lite share an axis. At 30 Hz, 99 of the 177 segments have at least one frame with an arm, wrist or ankle-roll joint faster than 20 rad/s. The branch also depends on the frame rate.
 
 ## Metrics
 
@@ -71,7 +87,7 @@ The package, `src/lite_motion_retargeting/`, follows the layout of [mjlab](https
 | Module | What it does |
 |---|---|
 | `sources/` | The sources, the rule that names a motion, and a reader per format: `g1.py` for the G1 sources, `bvh.py` for LAFAN1 and BONES-SEED, and `smplx.py` for AMASS SMPL-X. `human.py` defines the human skeleton that every human reader maps onto. |
-| `retargeting/` | The three methods, and `metrics.py`. `ik/g1.py` is the G1 path, and `ik/human.py` the human path. `reactor/` is the mjlab environment of ReActor: its terms in `mdp.py`, its configs in `env_cfg.py`, and the motions that it reads in `library.py`. `umr/` holds the config of UMR for Lite Pro, the scripts that prepare its input, and the reader of its motions. |
+| `retargeting/` | The four methods, and `metrics.py`. `ik/g1.py` is the G1 path, and `ik/human.py` the human path. `mesh/` is the interaction mesh: the robot model in `robot.py`, the solve in `solver.py`, and the C++ core. `reactor/` is the mjlab environment of ReActor: its terms in `mdp.py`, its configs in `env_cfg.py`, and the motions that it reads in `library.py`. `umr/` holds the config of UMR for Lite Pro, the scripts that prepare its input, and the reader of its motions. |
 | `robots.py` | Loads the Lite and G1 models, and names their joints and bodies. |
 | `kinematics.py` | Resampling, forward kinematics, the soles, and foot contacts. |
 | `store.py` | Writes the layers of a motion, and reads a robot layer back. See [The file format](store.md). |

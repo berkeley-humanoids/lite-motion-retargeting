@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 
 from .. import CACHE_ROOT
-from .human import HUMAN_BODIES, HumanClip, wxyz
+from .human import HUMAN_BODIES, HumanClip, fill_gaps, wxyz
 
 #: Rotation from BVH axes (y up) to world axes (z up): a BVH vector (x, y, z) becomes
 #: (z, x, y). In world axes, the LAFAN1 actor in the T-pose at the start of every take faces
@@ -180,9 +180,12 @@ def load_seed_bvh(path: Path) -> HumanClip:
     """Read a BONES-SEED take: the 78 joints of SOMA, 120 Hz, y up, centimetres.
 
     About 0.5% of the takes have frames with NaN channels. The reader drops such frames at
-    the start and at the end of a take. A take with such frames between valid frames raises
-    a ValueError, because no part of it is whole. So does a take whose skeleton has a NaN
-    offset.
+    the start and at the end of a take, and fills those between valid frames, which it marks in
+    ``filled``. A take whose skeleton has a NaN offset raises a ValueError.
+
+    The toes stand on the floor in the T-pose, as in LAFAN1. The ``Root`` joint does not: its
+    offset to ``Hips`` is the hip height of the first frame, so a take that starts on the floor
+    would get a source pelvis height near zero, and the IK a scale many times too large.
     """
     rest = _seed_rest()
     bvh = _read_bvh(path)
@@ -191,10 +194,10 @@ def load_seed_bvh(path: Path) -> HumanClip:
     broken = np.isnan(bvh.values).any(axis=1)
     if broken.any():
         valid = np.flatnonzero(~broken)
-        if len(valid) == 0 or broken[valid[0]:valid[-1]].any():
-            raise ValueError(f"{path.name}: {broken.sum()} of {len(broken)} frames hold NaN, between valid frames.")
+        if len(valid) == 0:
+            raise ValueError(f"{path.name}: every frame holds NaN.")
         bvh = bvh._replace(values=bvh.values[valid[0]:valid[-1] + 1])
-    return _human_clip(bvh, rest, SEED_JOINTS, ("Root",))
+    return _human_clip(bvh, rest, SEED_JOINTS, ("LeftToeBase", "RightToeBase"))
 
 
 # ── BVH ───────────────────────────────────────────────────────────────────────
@@ -206,9 +209,12 @@ def _human_clip(bvh: Bvh, rest: dict[str, np.ndarray], joints: dict[str, str], f
     ``rest`` is the world rotation of each joint in the T-pose, facing +x, and ``joints``
     maps each body of :data:`HUMAN_BODIES` to its joint. The T-pose comes from the offsets
     of the take: an offset is in the frame of the parent joint, and ``rest`` turns that frame
-    into the world. The lowest of the ``floor`` joints stands on the floor.
+    into the world. The lowest of the ``floor`` joints stands on the floor. Frames with NaN
+    channels are filled from the frames around them.
     """
-    rotations, positions = _bvh_world(bvh.parents, bvh.offsets, bvh.channels, bvh.values)
+    gap = np.isnan(bvh.values).any(axis=1)
+    rotations, positions = _bvh_world(bvh.parents, bvh.offsets, bvh.channels, np.nan_to_num(bvh.values))
+    fill_gaps(rotations, positions, gap)
     rest_pos = np.zeros((len(bvh.names), 3))
     for joint, parent in enumerate(bvh.parents):
         if parent >= 0:
@@ -227,6 +233,7 @@ def _human_clip(bvh: Bvh, rest: dict[str, np.ndarray], joints: dict[str, str], f
         pos=world_pos[:, bodies].astype(np.float32),
         quat=wxyz(world_rot[:, bodies] @ np.swapaxes(rest_rot, -1, -2)),
         rest=rest_pos[bodies].astype(np.float32),
+        filled=gap if gap.any() else None,
     )
 
 

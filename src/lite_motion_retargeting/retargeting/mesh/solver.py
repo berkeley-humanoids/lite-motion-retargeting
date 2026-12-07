@@ -198,7 +198,7 @@ def solve(
 
     The robot world is ``scale * source + lift`` along z, where ``lift`` puts the lowest toe of the clip on the floor.
     Returns base_pos (T, 3), base_quat (T, 4) wxyz and joint_pos (T, len(joint_names)) in that world, and lift.
-    After the first frame, no joint turns faster than its URDF velocity limit at ``fps`` frames per second.
+    After the first frame, no joint turns faster than its limit in ``robots.lite_joint_speed_limits``.
     """
     T = len(pos)
     if T == 0:

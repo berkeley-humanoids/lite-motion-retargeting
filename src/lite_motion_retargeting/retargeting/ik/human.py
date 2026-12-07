@@ -296,7 +296,7 @@ def solve_ik(
     """Solve the IK of the floating-base ``model`` for the goals of :func:`goals`, per frame.
 
     Each frame starts from the solution of the frame before, so that the solution moves
-    continuously. No joint turns faster than its URDF speed limit between two frames. Returns the base
+    continuously. No joint turns faster than its limit in ``robots.lite_joint_speed_limits``. Returns the base
     position ``(T, 3)``, the base rotation ``(T, 4)`` in wxyz, and the ``(T, J)`` joint
     positions in the order of ``joint_names``.
     """

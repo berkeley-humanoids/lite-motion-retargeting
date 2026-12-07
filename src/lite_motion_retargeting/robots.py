@@ -80,10 +80,20 @@ def lite_urdf_path() -> Path:
     return get_urdf_path("lite_pro")
 
 
+#: rad/s. The speed cap of every joint in a retargeted motion. Near the T-pose, the shoulder pitch and
+#: yaw of Lite share an axis, and an arm under its URDF limit of 33 to 50 rad/s swaps the two joints
+#: within a few frames.
+MAX_JOINT_SPEED: float = 20.0
+
+
 def lite_joint_speed_limits() -> dict[str, float]:
-    """Return the speed limit of each Lite Pro joint in rad/s, from the URDF, because the MJCF has none."""
+    """Return the speed limit of each Lite Pro joint in rad/s for retargeting.
+
+    The limit is the smaller of the URDF velocity limit and :data:`MAX_JOINT_SPEED`. The URDF holds
+    the velocity limits, because the MJCF has none.
+    """
     urdf = ET.parse(lite_urdf_path()).getroot()
-    return {joint.get("name"): float(limit.get("velocity")) for joint in urdf.iter("joint")
+    return {joint.get("name"): min(float(limit.get("velocity")), MAX_JOINT_SPEED) for joint in urdf.iter("joint")
             if (limit := joint.find("limit")) is not None and limit.get("velocity") is not None}
 
 

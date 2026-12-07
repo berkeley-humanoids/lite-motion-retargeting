@@ -10,13 +10,15 @@
 #include <limits>
 #include <vector>
 
+#include <immintrin.h>
+
 #include "delaunay.h"
 
 namespace {
 
 constexpr int NA = 41;  // dqa: base position 3, base quaternion 4, joints 34
 constexpr int NMAX = NA + 2;  // dqa and one slack per swinging foot
-constexpr int NKP = 19;
+constexpr int NKP = 19;  // at most 32: prepare_mesh keeps a set of keypoints in one uint32_t
 constexpr int QMAX = 512;
 constexpr double INF = std::numeric_limits<double>::infinity();
 
@@ -54,36 +56,140 @@ struct Rows {
   }
 };
 
+constexpr int NP = (NMAX + 3) / 4 * 4;  // NMAX rounded up to whole AVX blocks
+
+// out[r] = dot(a_r, v, n) for r < 4: products four at a time, transposed so that each lane adds the products of
+// one row in index order, as dot() does. The results are bit-identical to dot().
+inline void dot4(const double* a0, const double* a1, const double* a2, const double* a3, const double* v, int n,
+                 double* out) {
+  __m256d acc = _mm256_setzero_pd();
+  int i = 0;
+  for (; i + 4 <= n; i += 4) {
+    const __m256d x = _mm256_loadu_pd(v + i);
+    const __m256d p0 = _mm256_mul_pd(_mm256_loadu_pd(a0 + i), x);
+    const __m256d p1 = _mm256_mul_pd(_mm256_loadu_pd(a1 + i), x);
+    const __m256d p2 = _mm256_mul_pd(_mm256_loadu_pd(a2 + i), x);
+    const __m256d p3 = _mm256_mul_pd(_mm256_loadu_pd(a3 + i), x);
+    const __m256d t0 = _mm256_unpacklo_pd(p0, p1), t1 = _mm256_unpackhi_pd(p0, p1);
+    const __m256d t2 = _mm256_unpacklo_pd(p2, p3), t3 = _mm256_unpackhi_pd(p2, p3);
+    acc = _mm256_add_pd(acc, _mm256_permute2f128_pd(t0, t2, 0x20));
+    acc = _mm256_add_pd(acc, _mm256_permute2f128_pd(t1, t3, 0x20));
+    acc = _mm256_add_pd(acc, _mm256_permute2f128_pd(t0, t2, 0x31));
+    acc = _mm256_add_pd(acc, _mm256_permute2f128_pd(t1, t3, 0x31));
+  }
+  alignas(32) double s[4];
+  _mm256_store_pd(s, acc);
+  for (; i < n; ++i) {
+    const double x = v[i];
+    s[0] += a0[i] * x; s[1] += a1[i] * x; s[2] += a2[i] * x; s[3] += a3[i] * x;
+  }
+  out[0] = s[0]; out[1] = s[1]; out[2] = s[2]; out[3] = s[3];
+}
+
+// Two groups of four rows in one pass: two independent chains of additions.
+inline void dot8(const double* const* a, const double* v, int n, double* out) {
+  __m256d acc0 = _mm256_setzero_pd(), acc1 = _mm256_setzero_pd();
+  int i = 0;
+  for (; i + 4 <= n; i += 4) {
+    const __m256d x = _mm256_loadu_pd(v + i);
+    {
+      const __m256d p0 = _mm256_mul_pd(_mm256_loadu_pd(a[0] + i), x);
+      const __m256d p1 = _mm256_mul_pd(_mm256_loadu_pd(a[1] + i), x);
+      const __m256d p2 = _mm256_mul_pd(_mm256_loadu_pd(a[2] + i), x);
+      const __m256d p3 = _mm256_mul_pd(_mm256_loadu_pd(a[3] + i), x);
+      const __m256d t0 = _mm256_unpacklo_pd(p0, p1), t1 = _mm256_unpackhi_pd(p0, p1);
+      const __m256d t2 = _mm256_unpacklo_pd(p2, p3), t3 = _mm256_unpackhi_pd(p2, p3);
+      acc0 = _mm256_add_pd(acc0, _mm256_permute2f128_pd(t0, t2, 0x20));
+      acc0 = _mm256_add_pd(acc0, _mm256_permute2f128_pd(t1, t3, 0x20));
+      acc0 = _mm256_add_pd(acc0, _mm256_permute2f128_pd(t0, t2, 0x31));
+      acc0 = _mm256_add_pd(acc0, _mm256_permute2f128_pd(t1, t3, 0x31));
+    }
+    {
+      const __m256d p0 = _mm256_mul_pd(_mm256_loadu_pd(a[4] + i), x);
+      const __m256d p1 = _mm256_mul_pd(_mm256_loadu_pd(a[5] + i), x);
+      const __m256d p2 = _mm256_mul_pd(_mm256_loadu_pd(a[6] + i), x);
+      const __m256d p3 = _mm256_mul_pd(_mm256_loadu_pd(a[7] + i), x);
+      const __m256d t0 = _mm256_unpacklo_pd(p0, p1), t1 = _mm256_unpackhi_pd(p0, p1);
+      const __m256d t2 = _mm256_unpacklo_pd(p2, p3), t3 = _mm256_unpackhi_pd(p2, p3);
+      acc1 = _mm256_add_pd(acc1, _mm256_permute2f128_pd(t0, t2, 0x20));
+      acc1 = _mm256_add_pd(acc1, _mm256_permute2f128_pd(t1, t3, 0x20));
+      acc1 = _mm256_add_pd(acc1, _mm256_permute2f128_pd(t0, t2, 0x31));
+      acc1 = _mm256_add_pd(acc1, _mm256_permute2f128_pd(t1, t3, 0x31));
+    }
+  }
+  alignas(32) double s[8];
+  _mm256_store_pd(s, acc0);
+  _mm256_store_pd(s + 4, acc1);
+  for (; i < n; ++i) {
+    const double x = v[i];
+    for (int r = 0; r < 8; ++r) s[r] += a[r][i] * x;
+  }
+  for (int r = 0; r < 8; ++r) out[r] = s[r];
+}
+
+// out[k] = dot(rows[k], v, n) for k0 <= k < k1.
+template <int S>
+inline void rows_dot(const double (*rows)[S], const double* v, int n, int k0, int k1, double* out) {
+  int k = k0;
+  for (; k + 8 <= k1; k += 8) {
+    const double* a[8] = {rows[k],     rows[k + 1], rows[k + 2], rows[k + 3],
+                          rows[k + 4], rows[k + 5], rows[k + 6], rows[k + 7]};
+    dot8(a, v, n, out + k);
+  }
+  for (; k + 4 <= k1; k += 4) dot4(rows[k], rows[k + 1], rows[k + 2], rows[k + 3], v, n, out + k);
+  for (; k < k1; ++k) out[k] = dot(rows[k], v, n);
+}
+
 // Goldfarb-Idnani dual active-set method for min 1/2 x^T G x + g^T x subject to Rows, G positive definite.
 // J[k] is column k of L^-T with G = L L^T, and R is the triangular factor of the active set.
 struct GI {
   int n = 0, q = 0;
-  double J[NMAX][NMAX], R[NMAX][NMAX], u[NMAX + 1], d[NMAX], z[NMAX], r[NMAX], x[NMAX];
+  alignas(32) double J[NMAX][NP];
+  double R[NMAX][NMAX], u[NMAX + 1], d[NMAX], z[NMAX], r[NMAX], x[NMAX];
   int act[NMAX];
   std::vector<char> active;
+  std::vector<double> slack;
+  std::vector<int> dense_rows;
 
+  // G = L L^T, column by column with outer-product updates: each entry subtracts its terms in the order of
+  // the dot-product form, so L and J are bit-identical to it.
   bool factor(const double* G, int n_) {
     n = n_;
-    double L[NMAX][NMAX];
-    for (int j = 0; j < n; ++j) {
-      double s = G[j * n + j];
-      for (int k = 0; k < j; ++k) s -= L[j][k] * L[j][k];
+    // A[j][i]: column j, row i >= j. The vector loops run over whole blocks of four: the extra entries are above
+    // the diagonal or zero, and never reach an entry of L or J.
+    alignas(32) double A[NP][NP];
+    std::memset(A, 0, sizeof(A));
+    for (int j = 0; j < n; ++j)
+      for (int i = j; i < n; ++i) A[j][i] = G[i * n + j];
+    for (int k = 0; k < n; ++k) {
+      const double s = A[k][k];
       if (!(s > 0.0)) return false;
-      L[j][j] = std::sqrt(s);
-      for (int i = j + 1; i < n; ++i) {
-        double t = G[i * n + j];
-        for (int k = 0; k < j; ++k) t -= L[i][k] * L[j][k];
-        L[i][j] = t / L[j][j];
+      const double lkk = std::sqrt(s);
+      A[k][k] = lkk;
+      for (int i = k + 1; i < n; ++i) A[k][i] = A[k][i] / lkk;
+      const double* Ak = A[k];
+      for (int j = k + 1; j < n; ++j) {
+        const __m256d l = _mm256_set1_pd(A[k][j]);
+        double* Aj = A[j];
+        for (int i = j & ~3; i < NP; i += 4)
+          _mm256_store_pd(Aj + i, _mm256_sub_pd(_mm256_load_pd(Aj + i), _mm256_mul_pd(_mm256_load_pd(Ak + i), l)));
       }
     }
-    for (int k = 0; k < n; ++k) std::memset(J[k], 0, sizeof(double) * n);
-    for (int j = 0; j < n; ++j) {
-      J[j][j] = 1.0 / L[j][j];
-      for (int i = j + 1; i < n; ++i) {
-        double s = 0.0;
-        for (int k = j; k < i; ++k) s += L[i][k] * J[k][j];
-        J[i][j] = -s / L[i][i];
+    // J = L^-1 by rows: J[i][j] = -(sum over k = j..i-1 of L[i][k] J[k][j]) / L[i][i]. Terms with k < j are
+    // zero, and 0 + 0 adds nothing.
+    alignas(32) double s[NP];
+    for (int i = 0; i < n; ++i) {
+      std::memset(s, 0, sizeof(s));
+      for (int k = 0; k < i; ++k) {
+        const __m256d l = _mm256_set1_pd(A[k][i]);
+        const double* Jk = J[k];
+        for (int j = 0; j <= k; j += 4)
+          _mm256_store_pd(s + j, _mm256_add_pd(_mm256_load_pd(s + j), _mm256_mul_pd(l, _mm256_load_pd(Jk + j))));
       }
+      const double lii = A[i][i];
+      for (int j = 0; j < i; ++j) J[i][j] = -s[j] / lii;
+      J[i][i] = 1.0 / lii;
+      for (int j = i + 1; j < NP; ++j) J[i][j] = 0.0;
     }
     return true;
   }
@@ -94,8 +200,7 @@ struct GI {
       const double s = c.sgn[p];
       for (int k = 0; k < n; ++k) d[k] = s * J[k][v];
     } else {
-      const double* a = c.a.data() + c.off[p];
-      for (int k = 0; k < n; ++k) d[k] = dot(J[k], a, n);
+      rows_dot(J, c.a.data() + c.off[p], n, 0, n, d);
     }
   }
 
@@ -148,24 +253,57 @@ struct GI {
     }
   }
 
+  // slack[i] = a_i^T x - b_i for every row, dense rows four at a time.
+  void slacks(const Rows& c) {
+    const int m = c.size();
+    const int nd = (int)dense_rows.size();
+    int k = 0;
+    double out[8];
+    const double* a = c.a.data();
+    for (; k + 8 <= nd; k += 8) {
+      const double* rows[8];
+      for (int r = 0; r < 8; ++r) rows[r] = a + c.off[dense_rows[k + r]];
+      dot8(rows, x, n, out);
+      for (int r = 0; r < 8; ++r) slack[dense_rows[k + r]] = out[r] - c.b[dense_rows[k + r]];
+    }
+    for (; k + 4 <= nd; k += 4) {
+      const int i0 = dense_rows[k], i1 = dense_rows[k + 1], i2 = dense_rows[k + 2], i3 = dense_rows[k + 3];
+      dot4(a + c.off[i0], a + c.off[i1], a + c.off[i2], a + c.off[i3], x, n, out);
+      slack[i0] = out[0] - c.b[i0];
+      slack[i1] = out[1] - c.b[i1];
+      slack[i2] = out[2] - c.b[i2];
+      slack[i3] = out[3] - c.b[i3];
+    }
+    for (; k < nd; ++k) {
+      const int i = dense_rows[k];
+      slack[i] = dot(c.a.data() + c.off[i], x, n) - c.b[i];
+    }
+    for (int i = 0; i < m; ++i)
+      if (c.var[i] >= 0) slack[i] = c.sgn[i] * x[c.var[i]] - c.b[i];
+  }
+
   Status solve(const double* g, const Rows& c) {
     constexpr double feas_tol = 1e-12;
     const int m = c.size();
     active.assign(m, 0);
+    slack.resize(m);
+    dense_rows.clear();
+    for (int i = 0; i < m; ++i)
+      if (c.var[i] < 0) dense_rows.push_back(i);
     q = 0;
-    for (int k = 0; k < n; ++k) d[k] = dot(J[k], g, n);
+    rows_dot(J, g, n, 0, n, d);
     for (int i = 0; i < n; ++i) x[i] = 0.0;
     for (int k = 0; k < n; ++k)
       for (int i = 0; i < n; ++i) x[i] -= d[k] * J[k][i];
     const int maxit = 10 * (n + m) + 100;
     int iters = 0;
     for (;;) {
+      slacks(c);
       int p = -1;
       double sp = -feas_tol;
       for (int i = 0; i < m; ++i) {
         if (active[i]) continue;
-        const double s = c.value(i, x) - c.b[i];
-        if (s < sp) { sp = s; p = i; }
+        if (slack[i] < sp) { sp = slack[i]; p = i; }
       }
       if (p < 0) return OK;
       double up = 0.0;
@@ -218,11 +356,10 @@ struct GI {
 
   // w^T J2 J2^T w over the free columns of J.
   double free_quad(const double* w) const {
+    double t[NMAX];
+    rows_dot(J, w, n, q, n, t);
     double s = 0.0;
-    for (int k = q; k < n; ++k) {
-      const double t = dot(J[k], w, n);
-      s += t * t;
-    }
+    for (int k = q; k < n; ++k) s += t[k] * t[k];
     return s;
   }
 };
@@ -346,6 +483,10 @@ struct Solver {
       m->geom_margin[gidx] = cfg.threshold;
       if (robot_body[m->geom_bodyid[gidx]]) m->geom_conaffinity[gidx] = 0;
     }
+    // The body masks are the OR over the geoms: the broadphase then drops robot-robot body pairs, whose geom
+    // pairs the masks reject anyway. body_margin keeps its compiled value, as in holosoma.
+    for (int b = 1; b < m->nbody; ++b)
+      if (robot_body[b]) m->body_conaffinity[b] = 0;
     return true;
   }
 
@@ -380,79 +521,135 @@ struct Solver {
   // Neighbours among the fixed points from mf_fixed_edges, in place of the edges of the tetrahedra.
   std::vector<std::vector<int>> fixed_nbr;
 
+  // Scratch of prepare_mesh, kept between frames.
+  std::vector<int> used_tet, inc_pos, nb_begin, nb_end, nb_list, rowset;
+  std::vector<const double*> vptr;
+  std::vector<char> in_rows;
+
   void prepare_mesh(int f, const int* tets, int ntet, const double* fixed) {
     const int V = NKP + nfixed;
     const double* hk = human.data() + (size_t)f * NKP * 3;
     auto hv = [&](int i) -> const double* { return i < NKP ? hk + 3 * i : fixed + 3 * (i - NKP); };
-    inc_off.assign(V + 1, 0);
-    for (int t = 0; t < 4 * ntet; ++t) inc_off[tets[t] + 1]++;
-    for (int i = 0; i < V; ++i) inc_off[i + 1] += inc_off[i];
-    inc_tet.resize(4 * ntet);
-    {
-      std::vector<int> pos(inc_off.begin(), inc_off.end() - 1);
-      for (int t = 0; t < ntet; ++t)
-        for (int k = 0; k < 4; ++k) inc_tet[pos[tets[4 * t + k]]++] = t;
+    // With fixed edges, a tetrahedron without a keypoint adds no neighbour to any row.
+    const bool fixed_edges = !fixed_nbr.empty();
+    used_tet.clear();
+    for (int t = 0; t < ntet; ++t) {
+      const int* tv = tets + 4 * t;
+      if (!fixed_edges || tv[0] < NKP || tv[1] < NKP || tv[2] < NKP || tv[3] < NKP) used_tet.push_back(t);
     }
+    inc_off.assign(V + 1, 0);
+    for (int t : used_tet)
+      for (int k = 0; k < 4; ++k) inc_off[tets[4 * t + k] + 1]++;
+    for (int i = 0; i < V; ++i) inc_off[i + 1] += inc_off[i];
+    inc_tet.resize(4 * used_tet.size());
+    inc_pos.assign(inc_off.begin(), inc_off.end() - 1);
+    for (int t : used_tet)
+      for (int k = 0; k < 4; ++k) inc_tet[inc_pos[tets[4 * t + k]]++] = t;
     if ((int)stamp.size() < V) stamp.assign(V, 0);
-    auto neighbours = [&](int i, std::vector<int>& out) {
-      out.clear();
+    // The neighbours of i in order of first appearance: incident tetrahedra in order, then the fixed edges.
+    // The sums below run in this order.
+    nb_begin.assign(V, -1);
+    nb_end.resize(V);
+    int nb_size = 0;
+    // Each kept vertex is written at nb_size, which advances only for a first appearance.
+    auto neighbours = [&](int i) {
+      const bool fixed_list = i >= NKP && fixed_edges;
+      const int need = nb_size + 4 * (inc_off[i + 1] - inc_off[i]) + (fixed_list ? (int)fixed_nbr[i - NKP].size() : 0);
+      if ((int)nb_list.size() < need) nb_list.resize(2 * need);
+      int* out = nb_list.data();
+      int n = nb_size;
+      nb_begin[i] = n;
       ++stamp_id;
       stamp[i] = stamp_id;
-      const bool fixed_list = i >= NKP && !fixed_nbr.empty();
-      for (int e = inc_off[i]; e < inc_off[i + 1]; ++e) {
-        const int* tv = tets + 4 * inc_tet[e];
-        for (int k = 0; k < 4; ++k) {
-          const int v = tv[k];
-          if (fixed_list && v >= NKP) continue;
-          if (stamp[v] != stamp_id) { stamp[v] = stamp_id; out.push_back(v); }
+      if (fixed_list) {  // keypoints from the tetrahedra, then the fixed edges
+        uint32_t seen = 0;
+        for (int e = inc_off[i]; e < inc_off[i + 1]; ++e) {
+          const int* tv = tets + 4 * inc_tet[e];
+          for (int k = 0; k < 4; ++k) {
+            const int v = tv[k];
+            const uint32_t bit = v < NKP ? 1u << v : 0u;
+            out[n] = v;
+            n += (bit & ~seen) != 0;
+            seen |= bit;
+          }
+        }
+        for (int v : fixed_nbr[i - NKP]) {
+          out[n] = v;
+          n += stamp[v] != stamp_id;
+          stamp[v] = stamp_id;
+        }
+      } else {
+        for (int e = inc_off[i]; e < inc_off[i + 1]; ++e) {
+          const int* tv = tets + 4 * inc_tet[e];
+          for (int k = 0; k < 4; ++k) {
+            const int v = tv[k];
+            out[n] = v;
+            n += stamp[v] != stamp_id;
+            stamp[v] = stamp_id;
+          }
         }
       }
-      if (fixed_list)
-        for (int v : fixed_nbr[i - NKP])
-          if (stamp[v] != stamp_id) { stamp[v] = stamp_id; out.push_back(v); }
+      nb_size = n;
+      nb_end[i] = n;
     };
     // Only the rows that touch a robot vertex depend on q.
-    std::vector<int> rowset;
-    std::vector<char> in(V, 0);
-    std::vector<int> nb;
+    in_rows.assign(V, 0);
     for (int i = 0; i < NKP; ++i) {
-      if (!in[i]) { in[i] = 1; rowset.push_back(i); }
-      neighbours(i, nb);
-      for (int v : nb)
-        if (!in[v]) { in[v] = 1; rowset.push_back(v); }
+      in_rows[i] = 1;
+      neighbours(i);
+      for (int j = nb_begin[i]; j < nb_end[i]; ++j) in_rows[nb_list[j]] = 1;
     }
-    std::sort(rowset.begin(), rowset.end());
+    rowset.clear();
+    for (int i = 0; i < V; ++i)
+      if (in_rows[i]) rowset.push_back(i);
     rows.clear();
-    ent_idx.clear();
-    ent_coef.clear();
+    if (ent_idx.size() < rowset.size() * NKP) {
+      ent_idx.resize(rowset.size() * NKP);
+      ent_coef.resize(rowset.size() * NKP);
+    }
+    int ne = 0;
+    vptr.resize(V);
+    for (int i = 0; i < V; ++i) vptr[i] = hv(i);
     std::memset(M, 0, sizeof(M));
     std::memset(hvec, 0, sizeof(hvec));
-    double coef[NKP];
+    double coef[NKP + 1];  // coef[NKP] takes the fixed neighbours and is never read
     for (int i : rowset) {
-      neighbours(i, nb);
-      const int deg = (int)nb.size();
+      if (nb_begin[i] < 0) neighbours(i);
+      const int* nb = nb_list.data() + nb_begin[i];
+      const int deg = nb_end[i] - nb_begin[i];
       if (deg == 0) continue;  // holosoma: zero row, zero target
       const double w = 1.0 / deg;
-      const double* vi = hv(i);
+      const double* vi = vptr[i];
       double mean[3] = {0, 0, 0};
-      for (int v : nb)
-        for (int k = 0; k < 3; ++k) mean[k] += hv(v)[k];
+      for (int j = 0; j < deg; ++j) {
+        const double* h = vptr[nb[j]];
+        for (int k = 0; k < 3; ++k) mean[k] += h[k];
+      }
       MeshRow r;
       for (int k = 0; k < 3; ++k) {
         const double delta = vi[k] - mean[k] / deg;
         r.c[k] = -delta;
       }
-      std::fill(coef, coef + NKP, 0.0);
+      std::fill(coef, coef + NKP + 1, 0.0);
       if (i < NKP) coef[i] += 1.0;
       else for (int k = 0; k < 3; ++k) r.c[k] += vi[k];
-      for (int v : nb) {
-        if (v < NKP) coef[v] -= w;
-        else for (int k = 0; k < 3; ++k) r.c[k] -= w * hv(v)[k];
+      for (int j = 0; j < deg; ++j) {
+        const int v = nb[j];
+        const bool keypoint = v < NKP;
+        coef[keypoint ? v : NKP] -= w;
+        const double* h = vptr[v];
+        for (int k = 0; k < 3; ++k) {
+          const double t = r.c[k] - w * h[k];
+          r.c[k] = keypoint ? r.c[k] : t;
+        }
       }
-      r.e0 = (int)ent_idx.size();
-      for (int a = 0; a < NKP; ++a)
-        if (coef[a] != 0.0) { ent_idx.push_back(a); ent_coef.push_back(coef[a]); }
-      r.e1 = (int)ent_idx.size();
+      r.e0 = ne;
+      for (int a = 0; a < NKP; ++a) {
+        ent_idx[ne] = a;
+        ent_coef[ne] = coef[a];
+        ne += coef[a] != 0.0;
+      }
+      r.e1 = ne;
       if (r.e1 == r.e0) continue;  // constant row
       for (int e = r.e0; e < r.e1; ++e) {
         const int a = ent_idx[e];

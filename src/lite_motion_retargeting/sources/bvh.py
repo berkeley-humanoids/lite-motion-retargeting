@@ -1,7 +1,7 @@
 """Readers of BVH takes: LAFAN1 and BONES-SEED."""
 
 import tarfile
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 
 from .. import CACHE_ROOT
+from .base import Base
 from .human import HUMAN_BODIES, HumanClip, fill_gaps, wxyz
 
 #: Rotation from BVH axes (y up) to world axes (z up): a BVH vector (x, y, z) becomes
@@ -97,7 +98,7 @@ _LAFAN1_REST: dict[str, np.ndarray] = _lafan1_rest()
 
 def load_lafan1_bvh(path: Path) -> HumanClip:
     """Read a LAFAN1 BVH take: 22 joints, 30 Hz, y up, centimetres. The toes stand on the floor."""
-    return _human_clip(_read_bvh(path), _LAFAN1_REST, LAFAN1_JOINTS, ("LeftToe", "RightToe"))
+    return _human_clip(read_bvh(path), _LAFAN1_REST, LAFAN1_JOINTS, ("LeftToe", "RightToe"))
 
 
 # ── BONES-SEED ────────────────────────────────────────────────────────────────
@@ -171,7 +172,7 @@ def _seed_rest() -> dict[str, np.ndarray]:
     """
     if not SEED_RIG.exists():
         raise FileNotFoundError(f"{SEED_RIG} is missing. Run `uv run download --source seed`.")
-    rig = _read_bvh(SEED_RIG)
+    rig = read_bvh(SEED_RIG)
     rotations, _ = _bvh_world(rig.parents, rig.offsets, rig.channels, rig.values[:1])
     return {name: _BVH_TO_WORLD @ rotations[0, joint] for joint, name in enumerate(rig.names)}
 
@@ -188,7 +189,7 @@ def load_seed_bvh(path: Path) -> HumanClip:
     would get a source pelvis height near zero, and the IK a scale many times too large.
     """
     rest = _seed_rest()
-    bvh = _read_bvh(path)
+    bvh = read_bvh(path)
     if np.isnan(bvh.offsets).any():
         raise ValueError(f"{path.name}: the skeleton has a NaN offset.")
     broken = np.isnan(bvh.values).any(axis=1)
@@ -234,11 +235,37 @@ def _human_clip(bvh: Bvh, rest: dict[str, np.ndarray], joints: dict[str, str], f
         quat=wxyz(world_rot[:, bodies] @ np.swapaxes(rest_rot, -1, -2)),
         rest=rest_pos[bodies].astype(np.float32),
         filled=gap if gap.any() else None,
+        source_parents=tuple(bvh.names[parent] if parent >= 0 else "" for parent in bvh.parents),
     )
 
 
-def _read_bvh(path: Path) -> Bvh:
-    """Parse a BVH file in centimetres. The parser skips end sites, because they have no channels."""
+def bvh_base(bvh: Bvh) -> Base:
+    """Return a BVH take for the base layer: its joint tree, and its channels as published."""
+    return Base(
+        info={
+            "joint_names": bvh.names,
+            "parent_names": [bvh.names[parent] if parent >= 0 else "" for parent in bvh.parents],
+            "offsets_m": bvh.offsets.astype(np.float32).reshape(-1),
+            "channels": [" ".join(channels) for channels in bvh.channels],
+            "frame_time_s": bvh.frame_time,
+        },
+        channels={"values": bvh.values},
+        rate=1.0 / bvh.frame_time,
+    )
+
+
+def read_bvh_base(path: Path) -> Base:
+    """Read a BVH take for the base layer."""
+    return bvh_base(read_bvh(path))
+
+
+@lru_cache(maxsize=1)
+def read_bvh(path: Path) -> Bvh:
+    """Parse a BVH file in centimetres. The parser skips end sites, because they have no channels.
+
+    ``uv run convert`` reads a take for its base layer, and then the loader reads it again. The
+    cache keeps the last take, so the text is parsed once.
+    """
     names: list[str] = []
     parents: list[int] = []
     offsets: list[list[float]] = []

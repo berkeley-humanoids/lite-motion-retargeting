@@ -85,6 +85,14 @@ class HumanClip(NamedTuple):
     #: ``(T,)`` The frames that the loader filled, because the source has no pose or a wrong
     #: pose there. None if the loader filled none.
     filled: np.ndarray | None = None
+    #: The parent of each source body, ``""`` for the root.
+    source_parents: tuple[str, ...] = ()
+
+
+def runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Return the runs of true values of ``mask`` ``(T,)`` as ``(start, stop)`` frame pairs."""
+    edges = np.flatnonzero(np.diff(np.r_[0, mask.astype(np.int8), 0]))
+    return list(zip(edges[::2].tolist(), edges[1::2].tolist(), strict=True))
 
 
 def fill_gaps(rotations: np.ndarray, positions: np.ndarray, gap: np.ndarray) -> None:

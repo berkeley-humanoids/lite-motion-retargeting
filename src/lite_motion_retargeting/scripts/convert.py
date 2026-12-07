@@ -136,15 +136,15 @@ def split_of(group: str, val: float, test: float) -> str:
 _STATE: tuple[Models, MjcfTree, str] | None = None
 
 
-def _worker_convert(job: Job) -> tuple[str | None, list[dict]]:
-    """Convert one segment, and return its error or None, and its span rows.
+def _worker_convert(job: Job) -> tuple[str, str | None, list[dict]]:
+    """Convert one segment, and return its ID, its error or None, and its span rows.
 
     One bad take among thousands must not stop the rest, so the parent lists every error.
     """
     try:
-        return None, convert_segment(job)
+        return job.segment, None, convert_segment(job)
     except Exception as error:  # noqa: BLE001 -- the parent lists every failed segment
-        return f"{job.path}: {type(error).__name__}: {error}", []
+        return job.segment, f"{job.path}: {type(error).__name__}: {error}", []
 
 
 def convert_segment(job: Job) -> list[dict]:
@@ -316,6 +316,10 @@ def convert(
     ]
     print(f"{len(paths)} segments of {source}: {len(paths) - len(jobs)} done before, {len(jobs)} to convert into {out}")
     redo = {job.segment for job in jobs}
+    previous: dict[str, list[dict]] = {}
+    for row in rows:
+        if row["rerun_segment_id"] in redo:
+            previous.setdefault(row["rerun_segment_id"], []).append(row)
     rows = [row for row in rows if row["rerun_segment_id"] not in redo]
     if SOURCES[source].object_meshes:
         write_object_asset(out, SOURCES[source].object_meshes())
@@ -325,11 +329,14 @@ def convert(
 
     failed = []
     with get_context("spawn").Pool(workers, maxtasksperchild=WORKER_SEGMENTS) as pool:
-        for done, (error, segment_rows) in enumerate(
+        for done, (segment_name, error, segment_rows) in enumerate(
             tqdm(pool.imap_unordered(_worker_convert, jobs), total=len(jobs), unit="segment"), start=1
         ):
             if error is not None:
                 failed.append(error)
+                # A layer goes in place only when it is complete, so the layers of an earlier run
+                # are still whole, and keep their spans.
+                segment_rows = previous.get(segment_name, [])
             rows += segment_rows
             if done % SPAN_FLUSH == 0:
                 write_spans(span_path, rows)

@@ -35,7 +35,7 @@ from lite_description import get_mjcf_path
 from scipy.ndimage import uniform_filter1d
 
 from ...kinematics import Sole, lowest_points, quat_matrices, quat_mul, sole_points
-from ...robots import FEET, body_id, joint_qpos_addr
+from ...robots import FEET, body_id, joint_qpos_addr, lite_joint_speed_limits
 from ...sources.human import HUMAN_BODIES, HUMAN_PARENTS
 from ...store import FPS
 
@@ -97,11 +97,6 @@ _POSTURE_COST: float = 1e-2
 _FINGER_COST: float = 1e3
 #: Posture cost of an ankle yaw. It keeps the ankle from turning the foot in place of the hip.
 _ANKLE_YAW_COST: float = 1.0
-
-#: rad/s. The IK turns no joint faster than this. A human motion rarely asks for more. The
-#: exception is an arm that passes the T-pose: there the shoulder pitch and yaw of Lite share
-#: an axis, and without the limit the solution would swap one for the other in one frame.
-_JOINT_SPEED: float = 20.0
 
 #: Frames. :func:`plant` averages its height shift over this window, so that the body does
 #: not jump when it changes the foot it stands on.
@@ -288,7 +283,7 @@ def solve_ik(
     """Solve the IK of the floating-base ``model`` for the goals of :func:`goals`, per frame.
 
     Each frame starts from the solution of the frame before, so that the solution moves
-    continuously. No joint turns faster than :data:`_JOINT_SPEED` between two frames. Returns the base
+    continuously. No joint turns faster than its URDF speed limit between two frames. Returns the base
     position ``(T, 3)``, the base rotation ``(T, 4)`` in wxyz, and the ``(T, J)`` joint
     positions in the order of ``joint_names``.
     """
@@ -312,7 +307,8 @@ def solve_ik(
             posture_cost[dof] = _ANKLE_YAW_COST
     posture = mink.PostureTask(model, cost=posture_cost)
     position_limit = mink.ConfigurationLimit(model)
-    speed_limit = mink.VelocityLimit(model, dict.fromkeys(joint_names, _JOINT_SPEED))
+    speed = lite_joint_speed_limits()
+    speed_limit = mink.VelocityLimit(model, {name: speed[name] for name in joint_names})
     # The Newton steps of one frame add up to one frame, so that the speed limit holds
     # between frames.
     step = 1.0 / (FPS * _NEWTON_STEPS)

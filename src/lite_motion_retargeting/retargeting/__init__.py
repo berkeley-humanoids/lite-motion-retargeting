@@ -1,7 +1,8 @@
-"""Retarget motion to the Berkeley Lite humanoid, by one of three methods.
+"""Retarget motion to the Berkeley Lite humanoid.
 
-* ``ik/``: the IK, the default. ``uv run retarget`` runs it on every clip of a source, and
-  writes the store.
+* ``mesh/``: the interaction mesh with rotation goals, the default for human sources.
+* ``ik/``: rotation-copy IK for human sources (``ik/human.py``), and the IK of the G1 sources
+  (``ik/g1.py``).
 * ``reactor/``: ReActor, which tracks the goals of the IK store with a policy in physics.
   ``uv run reactor`` trains it, and exports a new store.
 * ``umr/``: UMR, an outside kinematic retargeter, which runs in an environment of its own.
@@ -10,13 +11,12 @@
 ``metrics.py`` measures a motion of any method, and ``uv run compare`` measures the methods
 on the same frames.
 
-:func:`retarget_clip` runs the IK on one clip: the path of its source, then a constant
-pelvis-z shift that puts the lowest point of the Lite soles on the floor in the median
-frame, then the metrics.
+:func:`retarget_clip` retargets one clip. A human clip gets the T-pose calibration of its
+source (``tpose.py``), and then the interaction mesh.
 """
 
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import mujoco
 import numpy as np
@@ -24,6 +24,7 @@ from scipy.ndimage import binary_dilation, uniform_filter1d
 
 from ..kinematics import (
     planted,
+    quat_matrices,
     quat_mul,
     resample_motion,
     resample_poses,
@@ -34,6 +35,7 @@ from ..kinematics import (
 from ..robots import (
     FEET,
     G1_JOINT_NAMES,
+    body_joint_names,
     joint_names,
     joint_qpos_addr,
     load_g1_model,
@@ -41,7 +43,8 @@ from ..robots import (
 )
 from ..sources import SOURCES
 from ..sources.g1 import G1Clip
-from ..sources.human import HUMAN_BODIES, HumanClip
+from ..sources.human import HUMAN_BODIES, HumanClip, fill_gaps, wxyz
+from ..sources.robomocap import Objects
 from ..store import FPS
 from .ik.g1 import (
     G1_DRIVEN,
@@ -62,6 +65,8 @@ from .ik.human import (
     plant,
     solve_ik,
 )
+from .mesh.solver import MeshObject
+from .mesh.solver import solve as solve_mesh
 from .metrics import motion_metrics
 from .tpose import TPOSES, correct
 
@@ -149,7 +154,12 @@ def retarget_clip(models: Models, source: str, path: Path) -> Clip:
 
 
 def retarget_loaded(
-    models: Models, source: str, loaded: HumanClip | G1Clip, holding: np.ndarray | None = None
+    models: Models,
+    source: str,
+    loaded: HumanClip | G1Clip,
+    holding: np.ndarray | None = None,
+    objects: Objects | None = None,
+    method: Literal["ik", "mesh"] = "mesh",
 ) -> Clip:
     """Run every step on one loaded clip, and pose the bodies that each layer holds.
 
@@ -158,16 +168,23 @@ def retarget_loaded(
     so the goal compares directly against the link. The goal of the root is where the
     retarget put the base, so the robot and its goals share one root.
 
+    A human clip first gets the T-pose calibration of ``source`` (``tpose.py``). ``method`` then
+    picks the retargeter: ``ik`` for rotation-copy IK (``ik/human.py``), and ``mesh`` for the
+    interaction mesh with rotation goals (``mesh/``).
+
     ``holding`` ``(T, 2)`` tells, at the source rate, whether the left and the right hand of a
-    human clip hold an object. With it, the clip retargets into the room of its capture
-    (``ik/human.py``), and the metrics add the hold gap. A human clip first gets the T-pose
-    calibration of ``source`` (``tpose.py``).
+    human clip hold an object. With it, the IK retargets the clip into the room of its capture,
+    and the metrics add the hold gap. The mesh method keeps the room in any case, and keeps the
+    hands on the ``objects`` that have a mesh.
     """
     if isinstance(loaded, G1Clip):
         return _retarget_g1(models, loaded)
     if source not in TPOSES:
         raise ValueError(f"{source} has no T-pose constants in retargeting.tpose.TPOSES. Measure them with fit_tpose.")
     loaded = correct(models.lite, calibrate(models.lite, loaded.rest).joints, loaded, TPOSES[source])
+    if method == "mesh":
+        meshes = SOURCES[source].object_meshes() if objects is not None else {}
+        return _retarget_mesh(models, loaded, holding, _mesh_objects(objects, meshes, loaded.fps) if meshes else [])
     return _retarget_human(models, loaded, holding)
 
 
@@ -283,6 +300,70 @@ def _retarget_human(models: Models, clip: HumanClip, holding: np.ndarray | None)
         scale=calibration.scale,
         lift=shift,
     )
+
+
+def _retarget_mesh(models: Models, clip: HumanClip, holding: np.ndarray | None, objects: list[MeshObject]) -> Clip:
+    """Retarget one human clip by the interaction mesh with rotation goals.
+
+    The goal of each link puts its joint at the scaled human joint, and turns the link as the
+    human body turns. The metrics measure the motion against these goals.
+    """
+    pos, quat = resample_poses(clip.pos, clip.quat, clip.fps, FPS)
+    feet_planted = human_planted(pos)
+    calibration = calibrate(models.lite, clip.rest)
+    base_pos, base_quat, joint_pos, lift = solve_mesh(
+        models.joint_names, pos, quat, objects, feet_planted, calibration.scale, FPS
+    )
+
+    bodies = [HUMAN_BODIES.index(pair.human) for pair in LITE_PAIRS.values()]
+    rotation = quat_matrices(quat[:, bodies])
+    offset = calibration.rest_pos - np.stack([calibration.joints[pair.human] for pair in LITE_PAIRS.values()])
+    goal_pos = calibration.scale * pos[:, bodies] + (rotation @ offset[..., None])[..., 0]
+    goal_pos[..., 2] += lift
+    goal_quat = quat_mul(quat[:, bodies], calibration.rest_quat)
+    goal_pos[:, 0], goal_quat[:, 0] = base_pos, base_quat
+    links = tuple(LITE_PAIRS)
+    metrics = motion_metrics(models, base_pos, base_quat, joint_pos, links, goal_pos, goal_quat, feet_planted)
+    if holding is not None:
+        weight = hold_weights(holding, clip.fps, len(pos))
+        metrics["hold_gap_cm"] = _hold_gap(models, base_pos, base_quat, joint_pos, goal_pos, weight)
+    return Clip(
+        source_fps=clip.fps,
+        source_joint_names=(),
+        source_joint_pos=np.zeros((clip.pos.shape[0], 0), dtype=np.float32),
+        source_bodies=clip.source_bodies,
+        source_pos=clip.source_pos,
+        source_quat=clip.source_quat,
+        joint_pos=joint_pos,
+        goal_links=links,
+        goal_sources=tuple(pair.human for pair in LITE_PAIRS.values()),
+        goal_pos=goal_pos.astype(np.float32),
+        goal_quat=goal_quat.astype(np.float32),
+        metrics=metrics,
+        active_joints=tuple(sorted(body_joint_names(models.lite))),
+        scale=calibration.scale,
+        lift=lift,
+    )
+
+
+def _mesh_objects(objects: Objects, meshes: dict[str, Path], fps: float) -> list[MeshObject]:
+    """Return the objects of a clip that have a mesh, at :data:`store.FPS`, for the mesh method.
+
+    An object with no mesh, such as a table that only a rigid body tracks, or with no pose in any
+    frame, is left out. A frame with no pose gets one from the frames around it.
+    """
+    out = []
+    for index, kind in enumerate(objects.types):
+        known = np.isfinite(objects.pos[index]).all(axis=-1) & np.isfinite(objects.quat[index]).all(axis=-1)
+        if kind not in meshes or objects.pose_frames[index] != "mesh" or not known.any():
+            continue
+        pos = np.nan_to_num(objects.pos[index][:, None].astype(np.float64))
+        rotation = quat_matrices(np.where(known[:, None], objects.quat[index], [1.0, 0.0, 0.0, 0.0]))[:, None]
+        fill_gaps(rotation, pos, ~known)
+        pos, quat = resample_poses(pos, wxyz(rotation), fps, FPS)
+        scale = 1.0 if objects.scale is None else float(np.median(objects.scale[index][known]))
+        out.append(MeshObject(mesh=meshes[kind], scale=scale, pos=pos[:, 0], quat=quat[:, 0]))
+    return out
 
 
 def _hold_gap(

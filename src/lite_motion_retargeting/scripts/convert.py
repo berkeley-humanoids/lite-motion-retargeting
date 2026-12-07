@@ -27,7 +27,7 @@ import os
 import re
 from multiprocessing import get_context
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import numpy as np
 import tyro
@@ -104,6 +104,7 @@ class Job(NamedTuple):
     layers: tuple[str, ...]
     val: float
     test: float
+    method: str
 
 
 def segment_id(source: str, path: Path) -> str:
@@ -197,7 +198,7 @@ def write_robot_layers(job: Job, loaded: HumanClip, objects: Objects | None, lab
         holding = np.zeros((len(loaded.pos), 2), dtype=bool)
         if objects is not None:
             holding = np.stack([(objects.held_by & bit).any(axis=0) for bit in (1, 2)], axis=1)
-    retargeted = retarget_loaded(models, job.source, loaded, holding)
+    retargeted = retarget_loaded(models, job.source, loaded, holding, objects, job.method)
 
     base_pos, base_quat = retargeted.goal_pos[:, 0], retargeted.goal_quat[:, 0]
     joints = body_joint_names(models.lite)
@@ -215,6 +216,7 @@ def write_robot_layers(job: Job, loaded: HumanClip, objects: Objects | None, lab
     height = fields.velocity_labels[:, 3]
     measured = feasibility(fields.lowest, fields.soles, base_pos, base_quat, fields.root_velocity, FPS)
     properties = {"motion": motion, "retargeting": {
+        "method": job.method,
         "scale": retargeted.scale,
         **retargeted.metrics,
         **measured,
@@ -261,6 +263,7 @@ def convert(
     workers: int = 1,
     val: float = 0.05,
     test: float = 0.05,
+    method: Literal["ik", "mesh"] = "mesh",
 ) -> None:
     """Convert the takes of a source into the segments of the dataset at ``out``.
 
@@ -272,6 +275,8 @@ def convert(
         workers: The number of processes that convert segments in parallel. ``-1`` uses every core.
         val: The fraction of groups in the validation split.
         test: The fraction of groups in the test split.
+        method: The retargeter of the robot layers: ``mesh`` (interaction mesh with rotation
+            goals) or ``ik`` (rotation-copy IK).
     """
     if source not in LABELS:
         raise SystemExit(f"Cannot convert {source!r}: sources/labels.py labels only {sorted(LABELS)}.")
@@ -288,7 +293,7 @@ def convert(
     rows = read_spans(span_path)
     spanned = {row["rerun_segment_id"] for row in rows}
     jobs = [
-        Job(source, path, name, out, layers, val, test)
+        Job(source, path, name, out, layers, val, test, method)
         for path, name in zip(paths, names, strict=True)
         if name not in spanned or not all(layer_path(out, layer, name).exists() for layer in layers)
     ]

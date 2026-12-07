@@ -3,7 +3,7 @@ name = "lite-motion-retargeting"
 version = "0.1.0"
 description = "Motion capture sets retargeted from the Unitree G1 to the Berkeley Lite humanoid."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "huggingface_hub>=0.24",
     # OMOMO ships its sequences as joblib pickles.
@@ -13,7 +13,7 @@ dependencies = [
     "numpy>=1.26",
     # Kimodo ships LeRobot parquet shards, and the site reads Rerun chunks as Arrow.
     "pyarrow>=18",
-    "rerun-sdk>=0.38.1",
+    "rerun-sdk>=0.44",
     "lite-description @ git+https://github.com/Berkeley-Humanoids/Lite-Description.git",
     # Slerp, for the resample of the base rotation onto the output rate.
     "scipy>=1.11",
@@ -28,6 +28,7 @@ reactor = ["mjlab>=1.6"]
 [project.scripts]
 download = "lite_motion_retargeting.scripts.download:main"
 retarget = "lite_motion_retargeting.scripts.retarget:main"
+convert = "lite_motion_retargeting.scripts.convert:main"
 reactor = "lite_motion_retargeting.scripts.reactor:main"
 compare = "lite_motion_retargeting.scripts.compare:main"
 build-site = "lite_motion_retargeting.scripts.build_site:main"

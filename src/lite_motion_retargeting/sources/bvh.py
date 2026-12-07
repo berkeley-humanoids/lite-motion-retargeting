@@ -186,7 +186,7 @@ def load_seed_bvh(path: Path) -> HumanClip:
 
     The toes stand on the floor in the T-pose, as in LAFAN1. The ``Root`` joint does not: its
     offset to ``Hips`` is the hip height of the first frame, so a take that starts on the floor
-    would get a source pelvis height near zero, and the IK a scale many times too large.
+    would put its T-pose too low, and the IK would get a wrong scale.
     """
     rest = _seed_rest()
     bvh = read_bvh(path)

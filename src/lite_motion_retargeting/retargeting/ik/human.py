@@ -3,8 +3,9 @@
 The IK and ReActor share this mapping. It turns the human bodies of
 ``sources/human.py`` into a goal pose for each Lite link in :data:`LITE_PAIRS`:
 
-* **Calibration.** Both skeletons stand in the T-pose, facing +x. The scale is the ratio of
-  their pelvis heights, and the rest pose of each Lite link comes from the model.
+* **Calibration.** Both skeletons stand in the T-pose, facing +x. The scale is the mean of
+  the ratios of their shoulder heights and of their arm spans, and the rest pose of each Lite
+  link comes from the model.
 * **Goal.** Each human body turns about a joint, and :data:`ANCHORS` names the Lite link at
   the same joint. The pelvis goes to the human pelvis, scaled. Every other joint hangs off
   the joint above it by the segment between them in the Lite T-pose. The rest-normalized
@@ -145,23 +146,35 @@ def load_floating_model() -> mujoco.MjModel:
 def calibrate(lite: mujoco.MjModel, human_rest: np.ndarray) -> Calibration:
     """Measure the Lite T-pose, which is its zero pose, against ``human_rest`` (B, 3).
 
-    ``lite`` is the model with the pelvis welded to the origin.
+    ``lite`` is the model with the pelvis welded to the origin. The scale is the mean of two
+    ratios of Lite to the human in the T-pose: the height of the shoulders above the floor, and
+    the arm span from hand to hand.
     """
     data = mujoco.MjData(lite)
     mujoco.mj_kinematics(lite, data)
     # One frame of the zero pose: no joint columns, and the base at the origin.
     soles = sole_points(lite, np.zeros(0, dtype=np.int32), np.zeros((1, 0)), np.zeros((1, 3)),
                         np.array([[1.0, 0.0, 0.0, 0.0]]), FEET)
-    # The lift puts the soles on the floor. The pelvis is at the origin, so the lift is also
-    # the height of the pelvis.
+    # The lift puts the soles on the floor.
     lift = np.array([0.0, 0.0, -soles[0, :, 2].min()])
     ids = [body_id(lite, link) for link in LITE_PAIRS]
+    joints = {body: data.xpos[body_id(lite, link)] + lift for body, link in ANCHORS.items()}
+    lite_shoulder, lite_span = _shoulder_height_and_span(joints)
+    human_shoulder, human_span = _shoulder_height_and_span(
+        {body: human_rest[HUMAN_BODIES.index(body)] for body in joints}
+    )
     return Calibration(
-        scale=float(lift[2] / human_rest[HUMAN_BODIES.index("pelvis"), 2]),
+        scale=float(0.5 * (lite_shoulder / human_shoulder + lite_span / human_span)),
         rest_pos=data.xpos[ids] + lift,
         rest_quat=data.xquat[ids],
-        joints={body: data.xpos[body_id(lite, link)] + lift for body, link in ANCHORS.items()},
+        joints=joints,
     )
+
+
+def _shoulder_height_and_span(points: dict[str, np.ndarray]) -> tuple[float, float]:
+    """Return the mean height of the shoulders and the distance between the hands, in a T-pose."""
+    shoulder = 0.5 * (points["left_shoulder"][2] + points["right_shoulder"][2])
+    return float(shoulder), float(np.linalg.norm(points["left_hand"] - points["right_hand"]))
 
 
 def driven_joints(lite: mujoco.MjModel) -> tuple[str, ...]:

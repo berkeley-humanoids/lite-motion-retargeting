@@ -1,0 +1,96 @@
+diff --git a/hoi_retarget/gmr/params.py b/hoi_retarget/gmr/params.py
+index 65c3c7e..4b12bf9 100644
+--- a/hoi_retarget/gmr/params.py
++++ b/hoi_retarget/gmr/params.py
+@@ -24,6 +24,7 @@ IK_CONFIG_ROOT = PACKAGE_ROOT / "gmr" / "ik_configs"
+ ROBOT_XML_DICT = {
+     "unitree_g1": ROBOT_ROOT / "g1" / "g1_mocap_29dof.xml",
+     "unitree_h2": ROBOT_ROOT / "h2" / "h2_hoi_mocap.xml",
++    "lite_pro": ROBOT_ROOT / "lite_pro" / "lite_pro_mocap.xml",
+ }
+ 
+ #: URDF used by the Pinocchio model in the trajectory-optimization stage.
+@@ -35,23 +36,27 @@ ROBOT_URDF_DICT = {
+     # constraints), which breaks the MuJoCo/Pinocchio joint-order agreement that
+     # stage 1 -> stage 2 depends on. See tools/check_robot_assets.py.
+     "unitree_h2": ROBOT_ROOT / "h2" / "h2_hoi.urdf",
++    "lite_pro": ROBOT_ROOT / "lite_pro" / "lite_pro_hoi.urdf",
+ }
+ 
+ IK_CONFIG_DICT = {
+     "smplx": {
+         "unitree_g1": IK_CONFIG_ROOT / "smplx_to_g1.json",
+         "unitree_h2": IK_CONFIG_ROOT / "smplx_to_h2.json",
++        "lite_pro": IK_CONFIG_ROOT / "smplx_to_lite_pro.json",
+     },
+ }
+ 
+ ROBOT_BASE_DICT = {
+     "unitree_g1": "pelvis",
+     "unitree_h2": "pelvis",
++    "lite_pro": "pelvis",
+ }
+ 
+ VIEWER_CAM_DISTANCE_DICT = {
+     "unitree_g1": 2.0,
+     "unitree_h2": 2.7,  # 1.80 m robot: the G1's 2.0 crops the head and feet
++    "lite_pro": 2.0,
+ }
+ 
+ #: Robots this package ships assets and an IK config for.
+diff --git a/hoi_retarget/optimization/projector.py b/hoi_retarget/optimization/projector.py
+index d052ada..7326b3c 100644
+--- a/hoi_retarget/optimization/projector.py
++++ b/hoi_retarget/optimization/projector.py
+@@ -211,7 +211,7 @@ class BasePinocchioProjector:
+         new_root_pos = np.zeros_like(root_pos)
+         new_root_rot = np.zeros_like(root_rot)
+ 
+-        base_frame_id = self.robot.model.getFrameId(self.base_body_name)
++        base_frame_id = self.robot.model.getFrameId(self.base_body_name, pin.FrameType.BODY)
+         for t in range(N):
+             q_t = q_sol[t, :]
+             self.robot.compute_kinematics(q_t)
+@@ -241,7 +241,7 @@ class BasePinocchioProjector:
+                     new_local_body_pos[t, i] = ref_local_body_pos[t, i]
+                     new_local_body_orient[t, i] = ref_local_body_orient[t, i]
+                     continue
+-                f_id = self.robot.model.getFrameId(b_name)
++                f_id = self.robot.model.getFrameId(b_name, pin.FrameType.BODY)
+                 oMf_body = self.robot.data.oMf[f_id]
+ 
+                 new_world_body_pos[t, i] = np.array(oMf_body.translation).reshape(
+diff --git a/hoi_retarget/robots.py b/hoi_retarget/robots.py
+index 6e45d42..a614276 100644
+--- a/hoi_retarget/robots.py
++++ b/hoi_retarget/robots.py
+@@ -17,7 +17,7 @@ A new robot needs: an MJCF and a URDF with matching joint order under ``assets/r
+ 
+ from __future__ import annotations
+ 
+-from dataclasses import dataclass, field
++from dataclasses import dataclass, field, replace
+ 
+ from hoi_retarget.gmr.params import ROBOT_URDF_DICT as _ROBOT_URDF_DICT
+ 
+@@ -143,6 +143,20 @@ ROBOT_PROFILES: dict[str, RobotProfile] = {
+             "so `*_hand_link` exists only in the URDF."
+         ),
+     ),
++    # Berkeley Humanoid Lite Pro: palm pads and toe frames added in the mocap MJCF, the ankle-roll
++    # body is ``*_foot``, the torso is ``chest`` (the G1 ``torso_link`` row of the IK config).
++    "lite_pro": replace(
++        _profile(
++            "lite_pro",
++            left_palm="left_palm_pad",
++            right_palm="right_palm_pad",
++            left_foot="left_foot",
++            right_foot="right_foot",
++            upright_link="head",
++            dof=74,
++        ),
++        track_base_links={"chest": 1.0},
++    ),
+ }
+ 
+ #: Robots the CLI offers: those with a profile and a URDF (the optimization stage needs one).

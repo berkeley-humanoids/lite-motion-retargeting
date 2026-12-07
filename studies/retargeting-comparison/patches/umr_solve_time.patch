@@ -1,0 +1,76 @@
+diff --git a/scripts/humanoid_retarget_pipeline.py b/scripts/humanoid_retarget_pipeline.py
+index e567e89..677af58 100644
+--- a/scripts/humanoid_retarget_pipeline.py
++++ b/scripts/humanoid_retarget_pipeline.py
+@@ -39,6 +39,7 @@ RETARGET_VISUALIZATION_FIELDS = frozenset(
+         "smpl_scale",
+         "ground_z",
+         "zero_source_finger_pose",
++        "solve_seconds",
+         "source_object_dir",
+         "noitom_output_up",
+         "noitom_convert_y_up",
+diff --git a/scripts/retarget_smpl_to_humanoid_surface_vector_batch.py b/scripts/retarget_smpl_to_humanoid_surface_vector_batch.py
+index 610ace3..f65f3b8 100644
+--- a/scripts/retarget_smpl_to_humanoid_surface_vector_batch.py
++++ b/scripts/retarget_smpl_to_humanoid_surface_vector_batch.py
+@@ -8,6 +8,7 @@ import importlib
+ import json
+ import os
+ import sys
++import time
+ import xml.etree.ElementTree as ET
+ from pathlib import Path
+ from typing import Any
+@@ -2133,6 +2134,9 @@ def main(argv=None):
+     use_batch_progress = batch_progress_enabled()
+     progress_total = len(frame_ids) * (2 if trajectory_warm_start_mode == "bidirectional" else 1)
+     progress_done = 0
++    # The solve starts here: the robot model, the slots and the caches are loaded.
++    solve_start = time.perf_counter()
++    smplx_load_start = common.SMPLX_LOAD_SECONDS
+     emit_batch_progress(0, progress_total)
+ 
+     def initial_qpos_for_frame(joints_frame):
+@@ -2495,8 +2499,10 @@ def main(argv=None):
+             f"cost={float(args.ground_contact_anchor_cost):.4f}"
+         )
+ 
++    solve_seconds = time.perf_counter() - solve_start - (common.SMPLX_LOAD_SECONDS - smplx_load_start)
+     output_payload = {
+         "qpos": qpos_seq,
++        "solve_seconds": np.asarray([solve_seconds], dtype=np.float64),
+         "fps": np.asarray([fps], dtype=np.float32),
+         "frame_ids": frame_ids.astype(np.int32),
+         "robot_xml": np.asarray(str(robot_xml)),
+diff --git a/scripts/smpl_surface_retarget_common.py b/scripts/smpl_surface_retarget_common.py
+index 40e546c..22dd90d 100644
+--- a/scripts/smpl_surface_retarget_common.py
++++ b/scripts/smpl_surface_retarget_common.py
+@@ -5,6 +5,7 @@ import gc
+ import io
+ import os
+ import sys
++import time
+ import zlib
+ from collections import OrderedDict
+ from pathlib import Path
+@@ -289,9 +290,16 @@ def resolve_torch_device(device="auto"):
+     return torch.device(requested)
+ 
+ 
++#: Seconds spent building SMPL-X body models. They count as model loading, not as solving.
++SMPLX_LOAD_SECONDS = 0.0
++
++
+ def build_smplx_model(model_dir: Path, gender: str, batch_size: int, device="cpu"):
+-    model = load_smplx_model(model_dir, gender, batch_size)
+-    return model.to(resolve_torch_device(device))
++    global SMPLX_LOAD_SECONDS
++    start = time.perf_counter()
++    model = load_smplx_model(model_dir, gender, batch_size).to(resolve_torch_device(device))
++    SMPLX_LOAD_SECONDS += time.perf_counter() - start
++    return model
+ 
+ 
+ def coerce_smpl_betas(betas, num_betas=10):

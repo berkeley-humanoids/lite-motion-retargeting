@@ -1,0 +1,23 @@
+{
+  "batch": {
+    "patterns": ["*.npz"],
+    "recursive": false,
+    "workers": 12,
+    "correspondence_workers": 2,
+    "correspondence_devices": "1,2",
+    "retarget_gpus": "1,2",
+    "output_root": "../umr_out",
+    "temp_config_root": "../configs",
+    "skip_existing": true,
+    "compact_log": true,
+    "progress_bars": false,
+    "tail_lines_on_error": 80
+  },
+  "motion": {"start": 0, "end": -1, "stride": 1, "max_frames": 0},
+  "solver": {
+    "trajectory_warm_start_mode": "sequential",
+    "trajectory_warm_start_bidirectional_continuity_cost": 0.1,
+    "trajectory_warm_start_bidirectional_switch_cost": 0.01
+  },
+  "retarget": {"stream_chunk_frames": 300}
+}

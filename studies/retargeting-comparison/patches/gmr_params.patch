@@ -1,0 +1,38 @@
+diff --git a/general_motion_retargeting/params.py b/general_motion_retargeting/params.py
+index e860bf5..8da4c99 100644
+--- a/general_motion_retargeting/params.py
++++ b/general_motion_retargeting/params.py
+@@ -29,6 +29,7 @@ ROBOT_XML_DICT = {
+     / "fourier_gr3v2_1_1"
+     / "mjcf"
+     / "gr3v2_1_1_dummy_hand.xml",
++    "lite_pro": ASSET_ROOT / "lite_pro" / "lite_pro_mocap.xml",
+ }
+ 
+ IK_CONFIG_DICT = {
+@@ -51,6 +52,11 @@ IK_CONFIG_DICT = {
+         "pnd_adam_lite": IK_CONFIG_ROOT / "smplx_to_adam.json",
+         "tienkung": IK_CONFIG_ROOT / "smplx_to_tienkung.json",
+         "fourier_gr3": IK_CONFIG_ROOT / "smplx_to_gr3.json",
++        "lite_pro": IK_CONFIG_ROOT / "smplx_to_lite_pro.json",
++    },
++    # 19 rest-normalized bodies of the retargeting comparison inputs
++    "human19": {
++        "lite_pro": IK_CONFIG_ROOT / "human19_to_lite_pro.json",
+     },
+     "bvh_lafan1": {
+         "unitree_g1": IK_CONFIG_ROOT / "bvh_lafan1_to_g1.json",
+@@ -105,6 +111,7 @@ ROBOT_BASE_DICT = {
+     "tienkung": "Base_link",
+     "pal_talos": "base_link",
+     "fourier_gr3": "base_link",
++    "lite_pro": "pelvis",
+ }
+ 
+ VIEWER_CAM_DISTANCE_DICT = {
+@@ -127,4 +134,5 @@ VIEWER_CAM_DISTANCE_DICT = {
+     "tienkung": 3.0,
+     "pal_talos": 3.0,
+     "fourier_gr3": 2.0,
++    "lite_pro": 2.0,
+ }

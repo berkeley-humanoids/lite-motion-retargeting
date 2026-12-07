@@ -1,0 +1,42 @@
+{
+ "omomo": {
+  "clothesstand": "objects/omomo/clothesstand_cleaned_simplified.obj",
+  "floorlamp": "objects/omomo/floorlamp_cleaned_simplified.obj",
+  "largebox": "objects/omomo/largebox_cleaned_simplified.obj",
+  "largetable": "objects/omomo/largetable_cleaned_simplified.obj",
+  "monitor": "objects/omomo/monitor_cleaned_simplified.obj",
+  "mop": "objects/omomo/mop_cleaned_simplified.obj",
+  "mop_bottom": "objects/omomo/mop_cleaned_simplified_bottom.obj",
+  "mop_top": "objects/omomo/mop_cleaned_simplified_top.obj",
+  "plasticbox": "objects/omomo/plasticbox_cleaned_simplified.obj",
+  "smallbox": "objects/omomo/smallbox_cleaned_simplified.obj",
+  "smalltable": "objects/omomo/smalltable_cleaned_simplified.obj",
+  "suitcase": "objects/omomo/suitcase_cleaned_simplified.obj",
+  "trashcan": "objects/omomo/trashcan_cleaned_simplified.obj",
+  "tripod": "objects/omomo/tripod_cleaned_simplified.obj",
+  "vacuum": "objects/omomo/vacuum_cleaned_simplified.obj",
+  "vacuum_bottom": "objects/omomo/vacuum_cleaned_simplified_bottom.obj",
+  "vacuum_top": "objects/omomo/vacuum_cleaned_simplified_top.obj",
+  "whitechair": "objects/omomo/whitechair_cleaned_simplified.obj",
+  "woodchair": "objects/omomo/woodchair_cleaned_simplified.obj"
+ },
+ "robomocap": {
+  "ArmlessChair": "objects/robomocap/ArmlessChair/armlesschair.obj",
+  "BigBox": "objects/robomocap/BigBox/bigbox.obj",
+  "CcBlue": "objects/robomocap/CcBlue/ccblue.obj",
+  "CcGreen": "objects/robomocap/CcGreen/ccgreen.obj",
+  "CcOrange": "objects/robomocap/CcOrange/ccorange.obj",
+  "CcRed": "objects/robomocap/CcRed/ccred.obj",
+  "CcYellow": "objects/robomocap/CcYellow/ccyellow.obj",
+  "Cushion": "objects/robomocap/Cushion/cushion.obj",
+  "HighStep": "objects/robomocap/HighStep/highstep.obj",
+  "LittleBox": "objects/robomocap/LittleBox/littlebox.obj",
+  "LowStep": "objects/robomocap/LowStep/lowstep.obj",
+  "OpenBox": "objects/robomocap/OpenBox/openbox.obj",
+  "PlatformTrolly": "objects/robomocap/PlatformTrolly/platformtrolly.obj",
+  "Ramp": "objects/robomocap/Ramp/ramp.obj",
+  "StrongeBox": "objects/robomocap/StrongeBox/strongebox.obj",
+  "Tray": "objects/robomocap/Tray/tray.obj",
+  "Box": "objects/robomocap/LittleBox/littlebox.obj"
+ }
+}

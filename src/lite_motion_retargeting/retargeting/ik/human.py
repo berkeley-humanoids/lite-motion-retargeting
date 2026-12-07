@@ -29,7 +29,7 @@ import numpy as np
 from lite_description import get_mjcf_path
 from scipy.ndimage import uniform_filter1d
 
-from ...kinematics import Sole, lowest_points, quat_mul, sole_points
+from ...kinematics import Sole, lowest_points, quat_matrices, quat_mul, sole_points
 from ...robots import FEET, body_id, joint_qpos_addr
 from ...sources.human import HUMAN_BODIES, HUMAN_PARENTS
 from ...store import FPS
@@ -171,7 +171,7 @@ def goals(pos: np.ndarray, quat: np.ndarray, calibration: Calibration) -> tuple[
     ``pos`` ``(T, B, 3)`` and ``quat`` ``(T, B, 4)`` are human bodies as
     ``sources/human.py`` defines them. Returns ``(T, P, 3)`` positions and ``(T, P, 4)`` wxyz rotations.
     """
-    rotation = _matrices(quat)
+    rotation = quat_matrices(quat)
     joints = {"pelvis": calibration.scale * pos[:, HUMAN_BODIES.index("pelvis")]}
     for body, parent in HUMAN_PARENTS.items():
         if body in ANCHORS:
@@ -201,7 +201,7 @@ def plant(goal_pos: np.ndarray, goal_quat: np.ndarray, feet_planted: np.ndarray,
     """
     feet = [list(LITE_PAIRS).index(foot) for foot in FEET]
     foot_pos = goal_pos[:, feet].astype(np.float64)
-    foot_rot = _matrices(goal_quat[:, feet])
+    foot_rot = quat_matrices(goal_quat[:, feet])
     lowest = lowest_points(foot_sole, foot_pos, foot_rot)
 
     # The horizontal shift cancels the slide of the planted feet.
@@ -297,13 +297,3 @@ def solve_ik(
         joint_pos[t] = configuration.q[joint_addrs]
     base_quat[base_quat[:, 0] < 0] *= -1.0
     return base_pos, base_quat, joint_pos
-
-
-def _matrices(quat: np.ndarray) -> np.ndarray:
-    """Convert wxyz quaternions ``(..., 4)`` to rotation matrices ``(..., 3, 3)``."""
-    w, x, y, z = np.moveaxis(quat.astype(np.float64), -1, 0)
-    return np.stack([
-        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
-        np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
-        np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1),
-    ], -2)

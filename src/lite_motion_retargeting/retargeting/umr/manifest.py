@@ -17,7 +17,7 @@ def main() -> None:
     xml = (robot_config.parent / robot["robot"]["xml"]).resolve()
     manifest = {
         "robot_model": model_hash(xml),
-        "umr_commit": subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
+        "umr_commit": subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip(),
         "robot_config": robot,
         "batch_config": json.loads(batch_config.read_text()),
         "motions": len(list(motion_dir.glob("*.npz"))),

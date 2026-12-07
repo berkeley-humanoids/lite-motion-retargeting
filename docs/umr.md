@@ -8,13 +8,13 @@ UMR pins its own versions of torch, MuJoCo and NumPy, so it runs in an environme
 |---|---|
 | `lite_pro.json` | The robot config of UMR for Lite Pro. Lite Pro stands in a T-pose at zero, so the T-pose moves no joint. The joint limits hold the fingers within 0.01 rad of 0, so UMR solves the 34 joints that the IK solves. A limit of zero width stops the QP solver of UMR. |
 | `lafan1_to_smplx.py` | Converts LAFAN1 BVH takes to SMPL-X with [`lafan_to_smplx`](https://github.com/jaraujo98/lafan_to_smplx), with the 10 betas of the body that UMR builds. |
-| `ground_smplx.py` | Puts the feet of each SMPL-X take on the floor, as the authors of UMR do. The conversion leaves the bodies 2 to 6 cm below the floor, and UMR does not move them. |
+| `ground_smplx.py` | Puts the feet of each SMPL-X take on the floor, with the rule of the authors of UMR from [UMR issue 5](https://github.com/hanyang9/UMR/issues/5). The conversion leaves the bodies 2 to 6 cm below the floor, and UMR does not move them, because its `source_ground_align` is "none". |
 | `batch.json` | The batch config of UMR, which solves each take in order. The default of UMR solves it in both directions and then picks, which makes joints jump. |
 | `selection.patch` | Fixes two bugs in how UMR picks between the two directions. The solve in order does not need it. |
 | `manifest.py` | Writes `manifest.json` beside the motions of a run: the hash of the robot model, the commit of UMR, and the configs. It runs in the environment of this package. |
-| `amass_model.py` | Makes the SMPL-X model of AMASS loadable by UMR. |
-| `prepare_amass.py` | Prepares AMASS SMPL-X clips for UMR and the IK: 30 Hz, 10 betas, and the standing feet on the floor. It skips the clips on stairs, beams or boxes. |
-| `amass_clips.txt` | The AMASS clips of [the comparison](comparison.md): 4.2 h from 47 subjects of 8 subsets. |
+| `amass_model.py` | Makes the SMPL-X model of AMASS loadable by UMR. The body of this model differs from SMPL-X v1.1 by up to 1.2 cm, but its feet do not. |
+| `prepare_amass.py` | Prepares AMASS SMPL-X clips for UMR and the IK: 30 Hz, 10 betas, and the standing feet on the floor. It skips the clips whose feet stand on more than one level, such as stairs, a beam or a box. |
+| `amass_clips.txt` | The AMASS clips of [the comparison](comparison.md), one path per line below the AMASS folder. It is a random sample of 4.2 h from 47 subjects of the 8 subsets that use the neutral body, in proportion to the hours of each subset. It leaves out the clips on more than one level and the clips named after a beam or stairs. |
 | `__init__.py` | Reads a UMR motion into the world of the IK, for `uv run compare`. |
 
 ## UMR on LAFAN1
@@ -117,4 +117,4 @@ AMASS is SMPL-X motion already, so UMR and the IK read the same files. To retarg
    cd $lmr && uv run retarget --source amassx --workers 40 --out dataset_amass
    ```
 
-UMR trains a correspondence for each body, thus once for each of the 47 subjects. `prepare_amass.py` moves each clip up or down, so that the median height of a standing foot is `z = 0`. In most AMASS clips, a standing foot sinks 1 to 2 cm, and UMR anchors a foot to the floor only within 5 mm of it. The authors' rule for LAFAN1 does not apply, because it needs a T-pose at the ends of a take. UMR treats a folder named `motions` as its BONES-SEED dataset, so the clips of `amassx` go in `smplx/`.
+UMR trains a correspondence for each body, thus once for each of the 47 subjects. `prepare_amass.py` moves each clip up or down, so that the median height of a standing foot is `z = 0`. A foot stands while its lowest vertex moves slower than 0.2 m/s. If the heights of the standing feet spread more than 10 cm from the 5th to the 95th percentile, the script skips the clip. It resamples a joint by slerp and the translation linearly. In most AMASS clips, a standing foot sinks 1 to 2 cm, and UMR anchors a foot to the floor only within 5 mm of it. The authors' rule for LAFAN1 does not apply, because it needs a T-pose at the ends of a take. UMR treats a folder named `motions` as its BONES-SEED dataset, so the clips of `amassx` go in `smplx/`.

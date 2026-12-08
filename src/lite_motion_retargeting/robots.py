@@ -6,6 +6,8 @@ it in the cache.
 """
 
 import hashlib
+import importlib.metadata
+import json
 import re
 from functools import cache
 from pathlib import Path
@@ -99,6 +101,20 @@ def lite_model_hash() -> str:
     return model_hash(get_mjcf_path("lite_pro"))
 
 
+def description_commit() -> str:
+    """Return the commit of ``lite-description`` that this environment installs.
+
+    uv installs ``lite-description`` from Git and records the commit, so the commit names the
+    MJCF exactly. Any other install, such as an editable clone, can hold changes that no commit
+    records, and stops the run.
+    """
+    distribution = importlib.metadata.distribution("lite-description")
+    commit = json.loads(distribution.read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
+    if commit is None:
+        raise SystemExit("lite-description is not installed from Git, so no commit names its MJCF.")
+    return commit
+
+
 def load_g1_model() -> mujoco.MjModel:
     """Load the Unitree G1 URDF that ``uv run download`` puts in the cache.
 
@@ -148,3 +164,31 @@ def joint_names(model: mujoco.MjModel) -> tuple[str, ...]:
             raise RuntimeError(f"Joint {jid} has no name.")
         names.append(name)
     return tuple(names)
+
+
+def body_joint_names(model: mujoco.MjModel) -> tuple[str, ...]:
+    """Return :func:`joint_names` without the fingers: the joints that every policy moves.
+
+    The order matches ``joints`` in the Lite Pro embodiment of Fluctlight.
+    """
+    return tuple(name for name in joint_names(model) if "_finger" not in name)
+
+
+def body_ids(model: mujoco.MjModel) -> tuple[int, ...]:
+    """Return the bodies that only the joints of :func:`body_joint_names` move, without the world.
+
+    No policy moves the fingers, so they stay straight in a retargeted motion, and a hand near
+    the floor puts them through it. A check of the robot pose leaves them out.
+    """
+    moved = set(body_joint_names(model))
+    out = []
+    for body in range(1, model.nbody):
+        chain = body
+        while chain > 0 and all(
+            mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint) in moved
+            for joint in range(model.body_jntadr[chain], model.body_jntadr[chain] + model.body_jntnum[chain])
+        ):
+            chain = model.body_parentid[chain]
+        if chain == 0:
+            out.append(body)
+    return tuple(out)

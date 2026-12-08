@@ -18,7 +18,7 @@ at that joint: ``left_knee`` sits at the knee and turns with the shin.
 from typing import NamedTuple
 
 import numpy as np
-from scipy.spatial.transform import Rotation
+from scipy.spatial.transform import Rotation, Slerp
 
 #: The skeleton that every source maps onto, named after the keypoints of the Lite
 #: conventions. A parent comes before its children.
@@ -82,6 +82,34 @@ class HumanClip(NamedTuple):
     pos: np.ndarray
     quat: np.ndarray
     rest: np.ndarray
+    #: ``(T,)`` The frames that the loader filled, because the source has no pose or a wrong
+    #: pose there. None if the loader filled none.
+    filled: np.ndarray | None = None
+    #: The parent of each source body, ``""`` for the root.
+    source_parents: tuple[str, ...] = ()
+
+
+def runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Return the runs of true values of ``mask`` ``(T,)`` as ``(start, stop)`` frame pairs."""
+    edges = np.flatnonzero(np.diff(np.r_[0, mask.astype(np.int8), 0]))
+    return list(zip(edges[::2].tolist(), edges[1::2].tolist(), strict=True))
+
+
+def fill_gaps(rotations: np.ndarray, positions: np.ndarray, gap: np.ndarray) -> None:
+    """Fill the frames of ``gap`` ``(T,)`` in place: positions linearly, rotations by slerp.
+
+    ``rotations`` is ``(T, J, 3, 3)`` and ``positions`` ``(T, J, 3)``. A frame before the first
+    frame that is not in a gap, or after the last, takes the pose of that frame.
+    """
+    if not gap.any():
+        return
+    frames = np.arange(len(gap))
+    known = frames[~gap]
+    times = frames[gap].clip(known[0], known[-1])
+    for joint in range(rotations.shape[1]):
+        rotations[gap, joint] = Slerp(known, Rotation.from_matrix(rotations[~gap, joint]))(times).as_matrix()
+        for axis in range(3):
+            positions[gap, joint, axis] = np.interp(times, known, positions[~gap, joint, axis])
 
 
 def wxyz(matrices: np.ndarray) -> np.ndarray:

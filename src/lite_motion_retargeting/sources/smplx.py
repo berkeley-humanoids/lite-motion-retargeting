@@ -1,4 +1,4 @@
-"""Reader of AMASS clips in their SMPL-X form."""
+"""The SMPL-X body, and the reader of AMASS clips in their SMPL-X form. OMOMO uses the body too."""
 
 from functools import cache
 from pathlib import Path
@@ -26,6 +26,11 @@ SMPLX_JOINTS: tuple[str, ...] = (
     "right_collar", "head", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
     "left_wrist", "right_wrist",
 )
+
+#: The base of the middle finger of each hand, and its index among the joints of the model.
+#: OMOMO adds these two joints to the 22 body joints. Its release has no finger pose, so the
+#: fingers keep the pose of the model.
+SMPLX_HANDS: dict[str, int] = {"left_middle1": 28, "right_middle1": 43}
 
 #: Body of :data:`HUMAN_BODIES` -> the SMPL-X joint at the same place. No body maps to
 #: ``spine2`` or to the collars. The SMPL-X ``left_foot`` is the ball of the foot.
@@ -58,35 +63,48 @@ _SMPLX_TO_WORLD: np.ndarray = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 
 
 
 @cache
-def _smplx_model() -> dict[str, np.ndarray]:
-    """Return the arrays of :data:`SMPLX_MODEL` that place the joints of a body."""
-    if not SMPLX_MODEL.exists():
-        raise FileNotFoundError(f"{SMPLX_MODEL} is missing. Copy the SMPL-X model of AMASS there.")
-    with np.load(SMPLX_MODEL) as model:
+def smplx_model(path: Path) -> dict[str, np.ndarray]:
+    """Return the arrays of the SMPL-X model file at ``path`` that place the joints of a body."""
+    if not path.exists():
+        raise FileNotFoundError(f"{path} is missing. Copy the SMPL-X model there: its license forbids redistribution.")
+    with np.load(path) as model:
         return {key: model[key] for key in ("v_template", "shapedirs", "J_regressor", "kintree_table")}
 
 
 def load_amass_smplx(path: Path) -> HumanClip:
     """Read an AMASS SMPL-X clip: 22 body joints at the rate of the clip, z up, metres."""
-    model = _smplx_model()
-    joints = len(SMPLX_JOINTS)
     with np.load(path) as data:
         betas = data["betas"][:SMPLX_BETAS]
-        poses = data["poses"][:, : 3 * joints].reshape(-1, joints, 3)
+        poses = data["poses"][:, : 3 * len(SMPLX_JOINTS)].reshape(-1, len(SMPLX_JOINTS), 3)
         trans = data["trans"]
         fps = round(float(data["mocap_frame_rate"]))
+    return smplx_clip(smplx_model(SMPLX_MODEL), betas, poses, trans, fps)
+
+
+def smplx_clip(
+    model: dict[str, np.ndarray], betas: np.ndarray, poses: np.ndarray, trans: np.ndarray, fps: int, hands: bool = False
+) -> HumanClip:
+    """Return a SMPL-X body as a :class:`HumanClip`, z up, metres.
+
+    ``poses`` ``(T, 22, 3)`` holds the axis-angle rotation of each body joint, and ``trans``
+    ``(T, 3)`` the move of the body. ``hands`` adds the joints of :data:`SMPLX_HANDS` to the
+    source bodies, in the pose of the model.
+    """
+    names = SMPLX_JOINTS + (tuple(SMPLX_HANDS) if hands else ())
+    indexes = list(range(len(SMPLX_JOINTS))) + (list(SMPLX_HANDS.values()) if hands else [])
+    parents = [-1, *(indexes.index(parent) for parent in model["kintree_table"][0, indexes[1:]])]
 
     # The body of these betas in the T-pose, in model axes.
-    vertices = model["v_template"] + model["shapedirs"][:, :, :SMPLX_BETAS] @ betas
-    rest_joints = model["J_regressor"][:joints] @ vertices
-    parents = model["kintree_table"][0, :joints]
+    vertices = model["v_template"] + model["shapedirs"][:, :, : len(betas)] @ betas
+    rest_joints = model["J_regressor"][indexes] @ vertices
 
     # Forward kinematics. The pelvis turns about its own joint, and ``trans`` moves it.
-    local = Rotation.from_rotvec(poses.reshape(-1, 3)).as_matrix().reshape(*poses.shape, 3)
+    local = np.tile(np.eye(3), (len(poses), len(names), 1, 1))
+    local[:, : poses.shape[1]] = Rotation.from_rotvec(poses.reshape(-1, 3)).as_matrix().reshape(*poses.shape, 3)
     world_rot = np.empty_like(local)
-    world_pos = np.empty(poses.shape)
+    world_pos = np.empty((len(poses), len(names), 3))
     world_rot[:, 0], world_pos[:, 0] = local[:, 0], rest_joints[0] + trans
-    for joint in range(1, joints):
+    for joint in range(1, len(names)):
         parent = parents[joint]
         world_rot[:, joint] = world_rot[:, parent] @ local[:, joint]
         world_pos[:, joint] = world_pos[:, parent] + world_rot[:, parent] @ (rest_joints[joint] - rest_joints[parent])
@@ -95,13 +113,14 @@ def load_amass_smplx(path: Path) -> HumanClip:
     rest_pos = (rest_joints - rest_joints[0]) @ _SMPLX_TO_WORLD.T
     rest_pos[:, 2] -= ((vertices - rest_joints[0]) @ _SMPLX_TO_WORLD.T)[:, 2].min()
 
-    bodies = [SMPLX_JOINTS.index(SMPLX_BODIES[body]) for body in HUMAN_BODIES]
+    bodies = [names.index(SMPLX_BODIES[body]) for body in HUMAN_BODIES]
     return HumanClip(
         fps=fps,
-        source_bodies=SMPLX_JOINTS,
+        source_bodies=names,
         source_pos=world_pos.astype(np.float32),
         source_quat=wxyz(world_rot),
         pos=world_pos[:, bodies].astype(np.float32),
         quat=wxyz(world_rot[:, bodies] @ _SMPLX_TO_WORLD.T),
         rest=rest_pos[bodies].astype(np.float32),
+        source_parents=tuple(names[parent] if parent >= 0 else "" for parent in parents),
     )

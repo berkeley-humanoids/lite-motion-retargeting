@@ -2,7 +2,8 @@
 
 The step puts the G1 URDF and its meshes in ``.cache/g1/``, because every G1 source
 shares them. It puts the clips in ``.cache/<source>/``, from the Hub, or from the zip of a
-source that is not on the Hub. To download only part of a large set from the Hub, give Hub
+source that is not on the Hub. A source with no download, such as OMOMO, gets only its
+unpack step: copy its archive into ``.cache/<source>/`` first. To download only part of a large set from the Hub, give Hub
 glob patterns with ``--include``. They replace the default patterns of the source.
 
 Usage:
@@ -43,8 +44,13 @@ def download(source: str = "lafan1", include: list[str] | None = None, force: bo
     spec = SOURCES[source]
     local_path = CACHE_ROOT / source
     if spec.repo_id is None and spec.zip_url is None:
-        raise SystemExit(f"{spec.title} has no public download. Copy its clips to {clip_dir(source)} yourself, "
-                         f"from {spec.page}.")
+        if spec.unpack is None:
+            raise SystemExit(f"{spec.title} has no public download. Copy its clips to {clip_dir(source)} yourself, "
+                             f"from {spec.page}.")
+        # A source such as OMOMO has an archive that no script can fetch: unpack the copy in the cache.
+        spec.unpack(local_path)
+        print(f"{source} → {local_path}: {len(clips(source))} clips")
+        return
 
     snapshot_download(
         repo_id=G1_REPO_ID,

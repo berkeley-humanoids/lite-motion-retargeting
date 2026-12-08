@@ -20,6 +20,7 @@ from typing import NamedTuple
 
 import mujoco
 import numpy as np
+from scipy.ndimage import binary_dilation, uniform_filter1d
 
 from ..kinematics import (
     planted,
@@ -52,9 +53,11 @@ from .ik.g1 import (
 )
 from .ik.human import (
     LITE_PAIRS,
+    ROOM_LEAK,
     calibrate,
     driven_joints,
     goals,
+    hold,
     load_floating_model,
     plant,
     solve_ik,
@@ -133,19 +136,31 @@ class Clip(NamedTuple):
     goal_quat: np.ndarray
     metrics: dict[str, float]
     active_joints: tuple[str, ...]
+    #: The source moves into the world of the robot as ``scale * position + (0, 0, lift)``. The
+    #: objects of a source in a room take the same map.
+    scale: float
+    lift: float
 
 
 def retarget_clip(models: Models, source: str, path: Path) -> Clip:
-    """Run every step on one clip of ``source``, and pose the bodies that each layer holds.
+    """Load one clip of ``source``, and retarget it with :func:`retarget_loaded`."""
+    return retarget_loaded(models, SOURCES[source].load(path))
+
+
+def retarget_loaded(models: Models, loaded: HumanClip | G1Clip, holding: np.ndarray | None = None) -> Clip:
+    """Run every step on one loaded clip, and pose the bodies that each layer holds.
 
     The base layer keeps the source as it is, at its own rate and in its own frame
     convention. The robot layer holds the goal of each link in the convention of that link,
     so the goal compares directly against the link. The goal of the root is where the
     retarget put the base, so the robot and its goals share one root.
+
+    ``holding`` ``(T, 2)`` tells, at the source rate, whether the left and the right hand of a
+    human clip hold an object. With it, the clip retargets into the room of its capture
+    (``ik/human.py``), and the metrics add the hold gap.
     """
-    loaded = SOURCES[source].load(path)
     if isinstance(loaded, HumanClip):
-        return _retarget_human(models, loaded)
+        return _retarget_human(models, loaded, holding)
     return _retarget_g1(models, loaded)
 
 
@@ -187,6 +202,8 @@ def _retarget_g1(models: Models, clip: G1Clip) -> Clip:
             models, base_pos, base_quat, joint_pos, ROBOT_BODIES, goal_pos, goal_quat, feet_planted
         ),
         active_joints=G1_DRIVEN,
+        scale=1.0,
+        lift=0.0,
     )
 
 
@@ -200,12 +217,33 @@ def human_planted(pos: np.ndarray) -> np.ndarray:
     return planted(pos[:, points], FPS)
 
 
-def _retarget_human(models: Models, clip: HumanClip) -> Clip:
+#: Seconds. A hand starts to move to its place on an object this long before it holds it, and
+#: leaves it this long after. The weight of :func:`ik.human.hold` ramps over the same time.
+HOLD_RAMP: float = 0.5
+
+
+def hold_weights(holding: np.ndarray, fps: float, frames: int) -> np.ndarray:
+    """Return the weight ``(frames, 2)`` of :func:`ik.human.hold` at :data:`store.FPS` from ``holding`` at ``fps``."""
+    index = np.clip(np.round(np.arange(frames) / FPS * fps).astype(int), 0, len(holding) - 1)
+    ramp = round(HOLD_RAMP * FPS)
+    near = binary_dilation(holding[index], structure=np.ones((2 * ramp + 1, 1), dtype=bool))
+    return uniform_filter1d(near.astype(np.float64), ramp, axis=0, mode="nearest")
+
+
+def _retarget_human(models: Models, clip: HumanClip, holding: np.ndarray | None) -> Clip:
     """Retarget one human clip: the planted goals of ``ik/human.py``, then the floating-base IK."""
     pos, quat = resample_poses(clip.pos, clip.quat, clip.fps, FPS)
     feet_planted = human_planted(pos)
-    goal_pos, goal_quat = goals(pos, quat, calibrate(models.lite, clip.rest))
-    goal_pos = plant(goal_pos, goal_quat, feet_planted, sole(models.lite, FEET))
+    calibration = calibrate(models.lite, clip.rest)
+    goal_pos, goal_quat = goals(pos, quat, calibration)
+    foot_sole = sole(models.lite, FEET)
+    weight = None
+    if holding is None:
+        goal_pos = plant(goal_pos, goal_quat, feet_planted, foot_sole)
+    else:
+        weight = hold_weights(holding, clip.fps, len(pos))
+        goal_pos = plant(goal_pos, goal_quat, feet_planted, foot_sole, leak=ROOM_LEAK)
+        goal_pos = hold(goal_pos, pos, quat, calibration, weight)
     base_pos, base_quat, joint_pos = solve_ik(models.floating, models.joint_names, goal_pos, goal_quat)
     active = driven_joints(models.lite)
     joint_pos[:, [name not in active for name in models.joint_names]] = 0.0
@@ -218,6 +256,9 @@ def _retarget_human(models: Models, clip: HumanClip) -> Clip:
 
     goal_pos[:, 0], goal_quat[:, 0] = base_pos, base_quat
     links = tuple(LITE_PAIRS)
+    metrics = motion_metrics(models, base_pos, base_quat, joint_pos, links, goal_pos, goal_quat, feet_planted)
+    if weight is not None:
+        metrics["hold_gap_cm"] = _hold_gap(models, base_pos, base_quat, joint_pos, goal_pos, weight)
     return Clip(
         source_fps=clip.fps,
         source_joint_names=(),
@@ -230,8 +271,25 @@ def _retarget_human(models: Models, clip: HumanClip) -> Clip:
         goal_sources=tuple(pair.human for pair in LITE_PAIRS.values()),
         goal_pos=goal_pos,
         goal_quat=goal_quat,
-        metrics=motion_metrics(
-            models, base_pos, base_quat, joint_pos, links, goal_pos, goal_quat, feet_planted
-        ),
+        metrics=metrics,
         active_joints=active,
+        scale=calibration.scale,
+        lift=shift,
     )
+
+
+def _hold_gap(
+    models: Models, base_pos: np.ndarray, base_quat: np.ndarray, joint_pos: np.ndarray, goal_pos: np.ndarray,
+    weight: np.ndarray,
+) -> float:
+    """Return how far, in cm, a hand that holds an object stays from its place on the object.
+
+    The place is the hand goal of :func:`ik.human.hold` at full weight: the scaled human hand.
+    The result is the median over the frames where a hand holds, and NaN if no hand holds.
+    """
+    hands = ("left_hand", "right_hand")
+    reached, _ = world_poses(models.lite, models.joint_addrs, joint_pos, base_pos, base_quat, hands)
+    links = list(LITE_PAIRS)
+    gap = np.linalg.norm(reached[:, -2:] - goal_pos[:, [links.index(hand) for hand in hands]], axis=-1)
+    held = weight > 1.0 - 1e-6
+    return float(np.median(gap[held]) * 100.0) if held.any() else float("nan")

@@ -17,6 +17,11 @@ The IK and ReActor share this mapping. It turns the human bodies of
   frame by frame, so that the sole point where a planted foot touches the floor stays in
   place and on the floor. A shift of all the goals together keeps them reachable. If a foot
   still dips below the floor, only the goal of that foot rises.
+* **Room.** A source with objects keeps the robot in a copy of its room, scaled by the same
+  ratio. The horizontal shift of planting then decays back to zero, so the robot stays near
+  the scaled path of the human and next to the scaled furniture. While a hand holds an
+  object, :func:`hold` moves the goals of that arm to the scaled human arm, so that the hands
+  keep their place on the object.
 
 The IK (:func:`solve_ik`) solves for the joints that reach these goals, frame by frame.
 ReActor tracks the same goals in simulation.
@@ -29,7 +34,7 @@ import numpy as np
 from lite_description import get_mjcf_path
 from scipy.ndimage import uniform_filter1d
 
-from ...kinematics import Sole, lowest_points, quat_mul, sole_points
+from ...kinematics import Sole, lowest_points, quat_matrices, quat_mul, sole_points
 from ...robots import FEET, body_id, joint_qpos_addr
 from ...sources.human import HUMAN_BODIES, HUMAN_PARENTS
 from ...store import FPS
@@ -102,6 +107,21 @@ _JOINT_SPEED: float = 20.0
 #: not jump when it changes the foot it stands on.
 _HEIGHT_WINDOW: int = 5
 
+#: Seconds. In the room, the horizontal shift of :func:`plant` decays with this time constant.
+#: Over a two-minute session the shift stays within 4 cm (95th percentile) instead of
+#: drifting 0.35 m, and the foot slide grows from 1.9 to 2.2 cm/s.
+ROOM_LEAK: float = 2.0
+
+#: Lite link -> the human body whose scaled position places the link while its hand holds an
+#: object. The elbow follows too, so that the arm does not pull the hand back to its own
+#: proportions.
+HOLD_LINKS: dict[str, str] = {
+    "left_elbow_pitch": "left_elbow",
+    "left_hand": "left_hand",
+    "right_elbow_pitch": "right_elbow",
+    "right_hand": "right_hand",
+}
+
 #: Newton steps on the first frame, which starts from the T-pose and not from the frame before,
 #: and on each frame after it.
 _FIRST_FRAME_STEPS: int = 50
@@ -171,7 +191,7 @@ def goals(pos: np.ndarray, quat: np.ndarray, calibration: Calibration) -> tuple[
     ``pos`` ``(T, B, 3)`` and ``quat`` ``(T, B, 4)`` are human bodies as
     ``sources/human.py`` defines them. Returns ``(T, P, 3)`` positions and ``(T, P, 4)`` wxyz rotations.
     """
-    rotation = _matrices(quat)
+    rotation = quat_matrices(quat)
     joints = {"pelvis": calibration.scale * pos[:, HUMAN_BODIES.index("pelvis")]}
     for body, parent in HUMAN_PARENTS.items():
         if body in ANCHORS:
@@ -187,7 +207,9 @@ def goals(pos: np.ndarray, quat: np.ndarray, calibration: Calibration) -> tuple[
     return goal_pos.astype(np.float32), goal_quat.astype(np.float32)
 
 
-def plant(goal_pos: np.ndarray, goal_quat: np.ndarray, feet_planted: np.ndarray, foot_sole: Sole) -> np.ndarray:
+def plant(
+    goal_pos: np.ndarray, goal_quat: np.ndarray, feet_planted: np.ndarray, foot_sole: Sole, leak: float | None = None
+) -> np.ndarray:
     """Shift the goals of :func:`goals` so that a planted foot does not slide or leave the floor.
 
     ``feet_planted`` ``(T, 2)`` tells which of :data:`robots.FEET` the source stands on. Between two
@@ -197,11 +219,12 @@ def plant(goal_pos: np.ndarray, goal_quat: np.ndarray, feet_planted: np.ndarray,
     averaged over the planted feet. Across frames with no planted foot, such as the flight
     of a jump, the height shift changes linearly from the frame before to the frame after.
     If the sole of a foot is still below the floor, the goal of that foot rises out of it.
+    With ``leak`` in seconds, the horizontal shift decays back to zero with that time constant.
     Returns the shifted ``goal_pos``.
     """
     feet = [list(LITE_PAIRS).index(foot) for foot in FEET]
     foot_pos = goal_pos[:, feet].astype(np.float64)
-    foot_rot = _matrices(goal_quat[:, feet])
+    foot_rot = quat_matrices(goal_quat[:, feet])
     lowest = lowest_points(foot_sole, foot_pos, foot_rot)
 
     # The horizontal shift cancels the slide of the planted feet.
@@ -211,6 +234,10 @@ def plant(goal_pos: np.ndarray, goal_quat: np.ndarray, feet_planted: np.ndarray,
     slide = np.sum((moved[..., :2] - lowest[:-1, :, :2]) * both[..., None], axis=1)
     step = -slide / np.maximum(both.sum(axis=1), 1)[:, None]
     shift_xy = np.concatenate([np.zeros((1, 2)), np.cumsum(step, axis=0)])
+    if leak is not None:
+        keep = 1.0 - 1.0 / (leak * FPS)
+        for frame, delta in enumerate(step, start=1):
+            shift_xy[frame] = keep * shift_xy[frame - 1] + delta
 
     # The vertical shift puts the planted feet on the floor.
     frames = np.arange(goal_pos.shape[0])
@@ -227,6 +254,28 @@ def plant(goal_pos: np.ndarray, goal_quat: np.ndarray, feet_planted: np.ndarray,
     # A foot that lands while it still moves can dip below the floor.
     depth = -lowest[..., 2] - shift_z[:, None]
     out[:, feet, 2] += np.maximum(depth, 0.0).astype(np.float32)
+    return out
+
+
+def hold(
+    goal_pos: np.ndarray, pos: np.ndarray, quat: np.ndarray, calibration: Calibration, weight: np.ndarray
+) -> np.ndarray:
+    """Move the arm goals of a hand that holds an object toward the scaled human arm.
+
+    ``pos`` and ``quat`` are the human bodies of :func:`goals`, and ``weight`` ``(T, 2)`` tells
+    how far each arm, left first, follows the human: 0 keeps the goal, 1 puts the joint of
+    each :data:`HOLD_LINKS` link at the scaled human joint, with no planting shift. Returns the
+    moved ``goal_pos``.
+    """
+    out = goal_pos.copy()
+    links = list(LITE_PAIRS)
+    for link, body in HOLD_LINKS.items():
+        index, human = links.index(link), HUMAN_BODIES.index(body)
+        room = calibration.scale * pos[:, human] + quat_matrices(quat[:, human]) @ (
+            calibration.rest_pos[index] - calibration.joints[body]
+        )
+        share = weight[:, 0 if body.startswith("left") else 1, None]
+        out[:, index] = (1.0 - share) * goal_pos[:, index] + share * room
     return out
 
 
@@ -297,13 +346,3 @@ def solve_ik(
         joint_pos[t] = configuration.q[joint_addrs]
     base_quat[base_quat[:, 0] < 0] *= -1.0
     return base_pos, base_quat, joint_pos
-
-
-def _matrices(quat: np.ndarray) -> np.ndarray:
-    """Convert wxyz quaternions ``(..., 4)`` to rotation matrices ``(..., 3, 3)``."""
-    w, x, y, z = np.moveaxis(quat.astype(np.float64), -1, 0)
-    return np.stack([
-        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
-        np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
-        np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1),
-    ], -2)

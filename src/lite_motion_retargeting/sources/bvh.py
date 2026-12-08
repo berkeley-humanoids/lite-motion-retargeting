@@ -1,7 +1,7 @@
 """Readers of BVH takes: LAFAN1 and BONES-SEED."""
 
 import tarfile
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -10,7 +10,8 @@ import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation
 
 from .. import CACHE_ROOT
-from .human import HUMAN_BODIES, HumanClip, wxyz
+from .base import Base
+from .human import HUMAN_BODIES, HumanClip, fill_gaps, wxyz
 
 #: Rotation from BVH axes (y up) to world axes (z up): a BVH vector (x, y, z) becomes
 #: (z, x, y). In world axes, the LAFAN1 actor in the T-pose at the start of every take faces
@@ -97,7 +98,7 @@ _LAFAN1_REST: dict[str, np.ndarray] = _lafan1_rest()
 
 def load_lafan1_bvh(path: Path) -> HumanClip:
     """Read a LAFAN1 BVH take: 22 joints, 30 Hz, y up, centimetres. The toes stand on the floor."""
-    return _human_clip(_read_bvh(path), _LAFAN1_REST, LAFAN1_JOINTS, ("LeftToe", "RightToe"))
+    return _human_clip(read_bvh(path), _LAFAN1_REST, LAFAN1_JOINTS, ("LeftToe", "RightToe"))
 
 
 # ── BONES-SEED ────────────────────────────────────────────────────────────────
@@ -171,7 +172,7 @@ def _seed_rest() -> dict[str, np.ndarray]:
     """
     if not SEED_RIG.exists():
         raise FileNotFoundError(f"{SEED_RIG} is missing. Run `uv run download --source seed`.")
-    rig = _read_bvh(SEED_RIG)
+    rig = read_bvh(SEED_RIG)
     rotations, _ = _bvh_world(rig.parents, rig.offsets, rig.channels, rig.values[:1])
     return {name: _BVH_TO_WORLD @ rotations[0, joint] for joint, name in enumerate(rig.names)}
 
@@ -180,21 +181,24 @@ def load_seed_bvh(path: Path) -> HumanClip:
     """Read a BONES-SEED take: the 78 joints of SOMA, 120 Hz, y up, centimetres.
 
     About 0.5% of the takes have frames with NaN channels. The reader drops such frames at
-    the start and at the end of a take. A take with such frames between valid frames raises
-    a ValueError, because no part of it is whole. So does a take whose skeleton has a NaN
-    offset.
+    the start and at the end of a take, and fills those between valid frames, which it marks in
+    ``filled``. A take whose skeleton has a NaN offset raises a ValueError.
+
+    The toes stand on the floor in the T-pose, as in LAFAN1. The ``Root`` joint does not: its
+    offset to ``Hips`` is the hip height of the first frame, so a take that starts on the floor
+    would get a source pelvis height near zero, and the IK a scale many times too large.
     """
     rest = _seed_rest()
-    bvh = _read_bvh(path)
+    bvh = read_bvh(path)
     if np.isnan(bvh.offsets).any():
         raise ValueError(f"{path.name}: the skeleton has a NaN offset.")
     broken = np.isnan(bvh.values).any(axis=1)
     if broken.any():
         valid = np.flatnonzero(~broken)
-        if len(valid) == 0 or broken[valid[0]:valid[-1]].any():
-            raise ValueError(f"{path.name}: {broken.sum()} of {len(broken)} frames hold NaN, between valid frames.")
+        if len(valid) == 0:
+            raise ValueError(f"{path.name}: every frame holds NaN.")
         bvh = bvh._replace(values=bvh.values[valid[0]:valid[-1] + 1])
-    return _human_clip(bvh, rest, SEED_JOINTS, ("Root",))
+    return _human_clip(bvh, rest, SEED_JOINTS, ("LeftToeBase", "RightToeBase"))
 
 
 # ── BVH ───────────────────────────────────────────────────────────────────────
@@ -206,9 +210,12 @@ def _human_clip(bvh: Bvh, rest: dict[str, np.ndarray], joints: dict[str, str], f
     ``rest`` is the world rotation of each joint in the T-pose, facing +x, and ``joints``
     maps each body of :data:`HUMAN_BODIES` to its joint. The T-pose comes from the offsets
     of the take: an offset is in the frame of the parent joint, and ``rest`` turns that frame
-    into the world. The lowest of the ``floor`` joints stands on the floor.
+    into the world. The lowest of the ``floor`` joints stands on the floor. Frames with NaN
+    channels are filled from the frames around them.
     """
-    rotations, positions = _bvh_world(bvh.parents, bvh.offsets, bvh.channels, bvh.values)
+    gap = np.isnan(bvh.values).any(axis=1)
+    rotations, positions = _bvh_world(bvh.parents, bvh.offsets, bvh.channels, np.nan_to_num(bvh.values))
+    fill_gaps(rotations, positions, gap)
     rest_pos = np.zeros((len(bvh.names), 3))
     for joint, parent in enumerate(bvh.parents):
         if parent >= 0:
@@ -227,11 +234,38 @@ def _human_clip(bvh: Bvh, rest: dict[str, np.ndarray], joints: dict[str, str], f
         pos=world_pos[:, bodies].astype(np.float32),
         quat=wxyz(world_rot[:, bodies] @ np.swapaxes(rest_rot, -1, -2)),
         rest=rest_pos[bodies].astype(np.float32),
+        filled=gap if gap.any() else None,
+        source_parents=tuple(bvh.names[parent] if parent >= 0 else "" for parent in bvh.parents),
     )
 
 
-def _read_bvh(path: Path) -> Bvh:
-    """Parse a BVH file in centimetres. The parser skips end sites, because they have no channels."""
+def bvh_base(bvh: Bvh) -> Base:
+    """Return a BVH take for the base layer: its joint tree, and its channels as published."""
+    return Base(
+        info={
+            "joint_names": bvh.names,
+            "parent_names": [bvh.names[parent] if parent >= 0 else "" for parent in bvh.parents],
+            "offsets_m": bvh.offsets.astype(np.float32).reshape(-1),
+            "channels": [" ".join(channels) for channels in bvh.channels],
+            "frame_time_s": bvh.frame_time,
+        },
+        channels={"values": bvh.values},
+        rate=1.0 / bvh.frame_time,
+    )
+
+
+def read_bvh_base(path: Path) -> Base:
+    """Read a BVH take for the base layer."""
+    return bvh_base(read_bvh(path))
+
+
+@lru_cache(maxsize=1)
+def read_bvh(path: Path) -> Bvh:
+    """Parse a BVH file in centimetres. The parser skips end sites, because they have no channels.
+
+    ``uv run convert`` reads a take for its base layer, and then the loader reads it again. The
+    cache keeps the last take, so the text is parsed once.
+    """
     names: list[str] = []
     parents: list[int] = []
     offsets: list[list[float]] = []

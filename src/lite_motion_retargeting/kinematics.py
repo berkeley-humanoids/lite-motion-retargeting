@@ -93,6 +93,16 @@ def quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 # ── Forward kinematics ────────────────────────────────────────────────────────
 
 
+def quat_matrices(quat: np.ndarray) -> np.ndarray:
+    """Convert wxyz quaternions ``(..., 4)`` to rotation matrices ``(..., 3, 3)``."""
+    w, x, y, z = np.moveaxis(quat.astype(np.float64), -1, 0)
+    return np.stack([
+        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
+        np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
+        np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1),
+    ], -2)
+
+
 def world_poses(
     model: mujoco.MjModel,
     joint_addrs: np.ndarray,

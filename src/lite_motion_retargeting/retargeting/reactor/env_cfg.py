@@ -129,7 +129,7 @@ def env_cfg(joints: tuple[str, ...], num_envs: int, goals: GoalCommandCfg) -> Ma
     }
     # A unit action moves the target of a joint by a quarter of its effort limit over its stiffness.
     scale = {joint: 0.25 * effort / stiffness for joint, (stiffness, _, effort) in pd_gains(joints).items()}
-    error = lambda key, weight: RewardTermCfg(func=tracking_error, weight=weight, params={"key": key})  # noqa: E731
+    error = lambda key, weight: RewardTermCfg(func=tracking_error, weight=weight, params={"key": key})
     return ManagerBasedRlEnvCfg(
         scene=SceneCfg(
             terrain=TerrainEntityCfg(terrain_type="plane"),

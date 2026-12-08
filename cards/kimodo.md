@@ -63,7 +63,7 @@ any set of them as one recording.
 | `lite_pro/<source>/<motion>.rrd` | Everything the robot needs, at 50 Hz: the retargeted joints, the goal that its bodies track, and the joints that the source drives. |
 | `assets/lite_pro.rrd` | The URDF geometry that draws the robot, for every motion. |
 | `blueprints/lite_pro.rbl` | The viewer layout. |
-| `web/` | The robot layer in the form that the [motion browser][browser] plays: `index.json.gz` lists the motions, `robot.json` and `robot.bin` draw the robot, and each pack under `packs/` holds float32 rows of motions end to end. `src/lite_motion_retargeting/browser.py` of [Lite-Motion-Retargeting][retarget] documents the format. |
+| `web/` | The robot layer in the form that the [motion browser][browser] plays: `index.json.gz` lists the motions, `robot.json` and `robot.bin` draw the robot, and each pack under `packs/` holds float32 rows of motions end to end. `docs/browser.md` of [Lite-Motion-Retargeting][retarget] documents the format. |
 
 The robot layer is self-contained, and its joints reset the robot. `/lite_pro/goal/` holds
 the goal that the robot tracks, in the frame convention of the Lite links, so a reward
@@ -80,8 +80,7 @@ G1 joint, so they hold 0. The `metrics` property records how well the retarget w
 Every array is in the world frame, in meters and radians, and each rotation is `xyzw`.
 Each velocity is the backward difference from the frame before, so frame 0 holds zero.
 Every column carries a `frame` index and a `time` in seconds.
-`src/lite_motion_retargeting/store.py` of [Lite-Motion-Retargeting][retarget] lists every
-entity path and property.
+`docs/store.md` of [Lite-Motion-Retargeting][retarget] lists every entity path and property.
 
 ## Source
 

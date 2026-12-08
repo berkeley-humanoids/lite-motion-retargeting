@@ -4,7 +4,7 @@
 
 1. **Policy.** The policy sets a PD target per joint around the IK solution of the frame, and pushes the pelvis with a wrench. The reward follows table 1 of the paper and penalizes the wrench, so the policy learns to use little of it.
 2. **Goals.** The goals learn a position offset and an orientation offset per link, and a height offset per motion. After each PPO iteration, one gradient step moves the goals toward the simulated links. The step uses the approximate bilevel gradient of the paper.
-3. **Export.** The policy plays each motion from its first frame to its end. The simulated joints become a robot layer of a new store, with the learned goals, the metrics of `retargeting/metrics.py`, and the peak and mean wrench. If the policy loses track of the goals, `export` cuts the motion into pieces, as described below.
+3. **Export.** The policy plays each motion from its first frame to its end. The simulated joints become a robot layer of a new store, with the learned goals, the metrics of `retargeting/metrics.py`, and the peak and mean wrench: `wrench_force_max` and `wrench_force_mean` in N, `wrench_torque_max` and `wrench_torque_mean` in N m. A high peak with a low mean is a short push. If the policy loses track of the goals, `export` cuts the motion into pieces, as described below.
 
 The simulation is ideal: a PD position actuator per joint with the armature and effort limit of the MJCF, every collision geom of the MJCF, and no noise, delay or domain randomization. ReActor makes reference motions. The policy that runs on the robot trains on these motions in [Lite-Motion-Tracking](https://github.com/Berkeley-Humanoids/Lite-Motion-Tracking).
 
@@ -17,7 +17,7 @@ uv run --extra reactor reactor export --run logs/reactor/<run> --out dataset_rea
 
 `train` writes its run to `logs/reactor/`, with its arguments (`train.json`), the motions that it read (`library.npz`), the goal offsets (`goals.pt`), the PPO checkpoints, and TensorBoard logs. With 4,096 environments on one RTX A4500, an iteration takes 1.6 s.
 
-A LAFAN1 take runs for minutes, and a policy that trained on 10 s episodes can stumble in a take. If the policy stumbles, `export` cuts the motion 1 s before the stumble and starts again from the IK solution. It writes each piece of 2 s or more as `<motion>_f<first frame>`. A motion without a stumble keeps its name. The pieces after a stumble track the goals less well, and their metrics show this.
+A LAFAN1 take runs for minutes, and a policy that trained on 10 s episodes can stumble in a take. The policy loses track when the root is 0.5 m or 1 rad from its goal. Then `export` cuts the motion 1 s before that frame and starts again from the IK solution. It writes each piece of 2 s or more as `<motion>_f<first frame>`. A motion without a stumble keeps its name. The pieces after a stumble track the goals less well, and their metrics show this.
 
 ## Runs
 

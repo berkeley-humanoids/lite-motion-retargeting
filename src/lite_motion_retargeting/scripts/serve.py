@@ -1,13 +1,3 @@
-"""Serve the motion browser in ``site/`` on this machine.
-
-The page reads each motion as a byte range of a pack. ``python -m http.server`` answers
-a range request with the whole file, but this server answers it with the range.
-
-Usage:
-    uv run serve              # then open http://localhost:8000
-    uv run serve --port 8080
-"""
-
 import io
 import os
 import re
@@ -20,10 +10,7 @@ from .. import SITE_ROOT
 
 
 class RangeRequestHandler(SimpleHTTPRequestHandler):
-    """A static file handler that also answers ``Range: bytes=<start>-<end>``."""
-
     def send_head(self) -> io.BufferedIOBase | None:
-        """Send the response headers, and return the body to copy after them."""
         match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         path = self.translate_path(self.path)
         if match is None or not os.path.isfile(path):
@@ -34,7 +21,7 @@ class RangeRequestHandler(SimpleHTTPRequestHandler):
         if start >= stop:
             self.send_error(416, "Range Not Satisfiable")
             return None
-        # A range is one motion of a few hundred kB, so one read gets all of it.
+        # A range is one motion of a few hundred kB, so read it whole.
         with open(path, "rb") as file:
             file.seek(start)
             body = file.read(stop - start)
@@ -50,7 +37,7 @@ def serve(port: int = 8000) -> None:
     """Serve ``site/`` until you stop the server with Ctrl+C.
 
     Args:
-        port: The port to listen on. The server listens on all interfaces.
+        port: The port to listen on, on all interfaces.
     """
     server = ThreadingHTTPServer(("", port), partial(RangeRequestHandler, directory=str(SITE_ROOT)))
     print(f"Serving {SITE_ROOT} at http://localhost:{port}")
@@ -58,5 +45,4 @@ def serve(port: int = 8000) -> None:
 
 
 def main() -> None:
-    """Run :func:`serve` with the options on the command line."""
     tyro.cli(serve)

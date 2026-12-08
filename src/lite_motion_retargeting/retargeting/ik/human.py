@@ -3,8 +3,9 @@
 The IK and ReActor share this mapping. It turns the human bodies of
 ``sources/human.py`` into a goal pose for each Lite link in :data:`LITE_PAIRS`:
 
-* **Calibration.** Both skeletons stand in the T-pose, facing +x. The scale is the ratio of
-  their pelvis heights, and the rest pose of each Lite link comes from the model.
+* **Calibration.** Both skeletons stand in the T-pose, facing +x. The scale is the mean of
+  the ratios of their shoulder heights and of their arm spans, and the rest pose of each Lite
+  link comes from the model.
 * **Goal.** Each human body turns about a joint, and :data:`ANCHORS` names the Lite link at
   the same joint. The pelvis goes to the human pelvis, scaled. Every other joint hangs off
   the joint above it by the segment between them in the Lite T-pose. The rest-normalized
@@ -35,7 +36,7 @@ from lite_description import get_mjcf_path
 from scipy.ndimage import uniform_filter1d
 
 from ...kinematics import Sole, lowest_points, quat_matrices, quat_mul, sole_points
-from ...robots import FEET, body_id, joint_qpos_addr
+from ...robots import FEET, body_id, joint_qpos_addr, lite_joint_speed_limits
 from ...sources.human import HUMAN_BODIES, HUMAN_PARENTS
 from ...store import FPS
 
@@ -98,11 +99,6 @@ _FINGER_COST: float = 1e3
 #: Posture cost of an ankle yaw. It keeps the ankle from turning the foot in place of the hip.
 _ANKLE_YAW_COST: float = 1.0
 
-#: rad/s. The IK turns no joint faster than this. A human motion rarely asks for more. The
-#: exception is an arm that passes the T-pose: there the shoulder pitch and yaw of Lite share
-#: an axis, and without the limit the solution would swap one for the other in one frame.
-_JOINT_SPEED: float = 20.0
-
 #: Frames. :func:`plant` averages its height shift over this window, so that the body does
 #: not jump when it changes the foot it stands on.
 _HEIGHT_WINDOW: int = 5
@@ -150,23 +146,35 @@ def load_floating_model() -> mujoco.MjModel:
 def calibrate(lite: mujoco.MjModel, human_rest: np.ndarray) -> Calibration:
     """Measure the Lite T-pose, which is its zero pose, against ``human_rest`` (B, 3).
 
-    ``lite`` is the model with the pelvis welded to the origin.
+    ``lite`` is the model with the pelvis welded to the origin. The scale is the mean of two
+    ratios of Lite to the human in the T-pose: the height of the shoulders above the floor, and
+    the arm span from hand to hand.
     """
     data = mujoco.MjData(lite)
     mujoco.mj_kinematics(lite, data)
     # One frame of the zero pose: no joint columns, and the base at the origin.
     soles = sole_points(lite, np.zeros(0, dtype=np.int32), np.zeros((1, 0)), np.zeros((1, 3)),
                         np.array([[1.0, 0.0, 0.0, 0.0]]), FEET)
-    # The lift puts the soles on the floor. The pelvis is at the origin, so the lift is also
-    # the height of the pelvis.
+    # The lift puts the soles on the floor.
     lift = np.array([0.0, 0.0, -soles[0, :, 2].min()])
     ids = [body_id(lite, link) for link in LITE_PAIRS]
+    joints = {body: data.xpos[body_id(lite, link)] + lift for body, link in ANCHORS.items()}
+    lite_shoulder, lite_span = _shoulder_height_and_span(joints)
+    human_shoulder, human_span = _shoulder_height_and_span(
+        {body: human_rest[HUMAN_BODIES.index(body)] for body in joints}
+    )
     return Calibration(
-        scale=float(lift[2] / human_rest[HUMAN_BODIES.index("pelvis"), 2]),
+        scale=float(0.5 * (lite_shoulder / human_shoulder + lite_span / human_span)),
         rest_pos=data.xpos[ids] + lift,
         rest_quat=data.xquat[ids],
-        joints={body: data.xpos[body_id(lite, link)] + lift for body, link in ANCHORS.items()},
+        joints=joints,
     )
+
+
+def _shoulder_height_and_span(points: dict[str, np.ndarray]) -> tuple[float, float]:
+    """Return the mean height of the shoulders and the distance between the hands, in a T-pose."""
+    shoulder = 0.5 * (points["left_shoulder"][2] + points["right_shoulder"][2])
+    return float(shoulder), float(np.linalg.norm(points["left_hand"] - points["right_hand"]))
 
 
 def driven_joints(lite: mujoco.MjModel) -> tuple[str, ...]:
@@ -288,7 +296,7 @@ def solve_ik(
     """Solve the IK of the floating-base ``model`` for the goals of :func:`goals`, per frame.
 
     Each frame starts from the solution of the frame before, so that the solution moves
-    continuously. No joint turns faster than :data:`_JOINT_SPEED` between two frames. Returns the base
+    continuously. No joint turns faster than its limit in ``robots.lite_joint_speed_limits``. Returns the base
     position ``(T, 3)``, the base rotation ``(T, 4)`` in wxyz, and the ``(T, J)`` joint
     positions in the order of ``joint_names``.
     """
@@ -312,7 +320,8 @@ def solve_ik(
             posture_cost[dof] = _ANKLE_YAW_COST
     posture = mink.PostureTask(model, cost=posture_cost)
     position_limit = mink.ConfigurationLimit(model)
-    speed_limit = mink.VelocityLimit(model, dict.fromkeys(joint_names, _JOINT_SPEED))
+    speed = lite_joint_speed_limits()
+    speed_limit = mink.VelocityLimit(model, {name: speed[name] for name in joint_names})
     # The Newton steps of one frame add up to one frame, so that the speed limit holds
     # between frames.
     step = 1.0 / (FPS * _NEWTON_STEPS)

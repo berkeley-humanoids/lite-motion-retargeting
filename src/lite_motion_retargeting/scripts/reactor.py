@@ -1,12 +1,3 @@
-"""Train ReActor on the motions of a store, or export the motions that it plays.
-
-``retargeting/reactor/`` documents the method.
-
-Usage:
-    uv run --extra reactor reactor train --source lafan1bvh --clip '^walk'
-    uv run --extra reactor reactor export --run logs/reactor/<run> --out dataset_reactor
-"""
-
 import json
 import shutil
 from dataclasses import asdict
@@ -32,10 +23,7 @@ from ..store import BASE_LAYER, FPS, write_asset, write_blueprint, write_robot_l
 LOG_ROOT: Path = REPO_ROOT / "logs" / "reactor"
 DEVICE: str = "cuda:0"
 
-#: Seconds. Where play lost track, export drops this much motion before that frame, because
-#: that motion holds the stumble.
 CUT_SECONDS: float = 1.0
-#: Seconds. Export drops each piece that is shorter.
 PIECE_SECONDS: float = 2.0
 
 
@@ -48,17 +36,16 @@ def train(
     warmstart: int = 1_000,
     run_name: str = "",
 ) -> None:
-    """Train the policy and the goal offsets on the motions of ``source`` in ``store``.
+    """Train the policy and the goal offsets on the motions of a source in a store.
 
     Args:
-        source: A key of ``sources.SOURCES``. ``uv run retarget`` must first write its motions to ``store``.
-        clip: A regex on the path of a clip, as in ``uv run retarget``.
+        source: Key of the source in ``sources.SOURCES``. Run ``uv run retarget`` on it first.
+        clip: Regex on the clip path, as in ``uv run retarget``.
         store: The store to read the motions from.
-        num_envs: The number of parallel simulations.
-        iterations: The number of PPO iterations.
-        warmstart: The number of PPO iterations before the goal offsets start to learn.
-        run_name: A suffix for the name of the run directory. The run directory also keeps
-            these arguments, in ``train.json``.
+        num_envs: Number of parallel simulations.
+        iterations: Number of PPO iterations.
+        warmstart: Number of PPO iterations before the goal offsets start to learn.
+        run_name: Suffix for the name of the run directory.
     """
     arguments = {key: str(value) if isinstance(value, Path) else value for key, value in locals().items()}
     paths = motion_paths(source, clip, store)
@@ -78,17 +65,7 @@ def train(
 
 
 def export(run: Path, out: Path, checkpoint: str | None = None) -> None:
-    """Play each motion of a run with its policy and goals, and write the result to ``out``.
-
-    Each motion starts at the IK solution of its first frame and plays to its end. If the
-    root gets 0.5 m or 1 rad from its goal, play lost track at that frame. Play starts again
-    from the IK solution of that frame, and the piece before it ends :data:`CUT_SECONDS`
-    earlier. Export writes each piece of at least :data:`PIECE_SECONDS`. A motion that never
-    lost track is one piece and keeps its name. Other pieces get the name
-    ``<name>_f<first frame>``. The metrics of ``retargeting.metrics.motion_metrics`` compare each piece
-    with the learned goals. Four more metrics measure the wrench, in N and N m:
-    ``wrench_force_max``, ``wrench_force_mean``, ``wrench_torque_max`` and
-    ``wrench_torque_mean``. A high peak with a low mean is a short push.
+    """Play each motion of a run with its policy and goals, and write the result to a store.
 
     Args:
         run: The run directory that ``train`` wrote.
@@ -118,7 +95,6 @@ def export(run: Path, out: Path, checkpoint: str | None = None) -> None:
     first = np.zeros(len(names), dtype=int)
     pieces: list[tuple[int, int, int]] = []
 
-    # Frame 0 is the reset, at the IK solution. Each step then reaches the next frame.
     obs, _ = wrapped.reset()
     with torch.no_grad():
         for t in range(frames):
@@ -158,7 +134,7 @@ def export(run: Path, out: Path, checkpoint: str | None = None) -> None:
         span = slice(int(library["starts"][i]) + begin, int(library["starts"][i]) + stop)
         full = np.zeros((stop - begin, len(models.joint_names)), dtype=np.float32)
         full[:, columns] = joint_pos[played, i]
-        # In a robot layer, the goal of the root link places the robot, so it takes the simulated root pose.
+        # The root goal places the robot in a robot layer, so it takes the simulated root pose.
         pos, quat = goal_pos[span].copy(), goal_quat[span].copy()
         pos[:, 0], quat[:, 0] = root_pos[played, i], root_quat[played, i]
         metrics = motion_metrics(
@@ -175,7 +151,7 @@ def export(run: Path, out: Path, checkpoint: str | None = None) -> None:
             out, name, urdf, FPS, models.joint_names, full, bodies, sources, pos, quat, False, metrics,
             tuple(library["active"][i].split(",")),
         )
-        # The base layer holds the whole clip, so only a whole motion takes it.
+        # The base layer holds the whole clip, so a piece gets none.
         base = Path(str(library["store"])) / BASE_LAYER / f"{name}.rrd"
         if whole and base.exists():
             (out / BASE_LAYER).mkdir(parents=True, exist_ok=True)
@@ -187,5 +163,4 @@ def export(run: Path, out: Path, checkpoint: str | None = None) -> None:
 
 
 def main() -> None:
-    """Run :func:`train` or :func:`export`, as the command line says."""
     tyro.extras.subcommand_cli_from_dict({"train": train, "export": export})

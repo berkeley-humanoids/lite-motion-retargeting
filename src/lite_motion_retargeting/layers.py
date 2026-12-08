@@ -82,6 +82,9 @@ def open_layer(out: Path, layer: str, segment: str, properties: dict[str, dict])
         stream.save(str(part))
         stream.send_recording_name(segment)
         for group, values in properties.items():
+            # AnyValues drops an empty string, unless the process logged a non-empty string under
+            # the same name before. A one-element list keeps it.
+            values = {key: [value] if isinstance(value, str) else value for key, value in values.items()}
             stream.send_property(group, rr.AnyValues(**values))
         yield stream
     part.replace(path)

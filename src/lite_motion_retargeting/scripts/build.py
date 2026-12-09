@@ -1,0 +1,199 @@
+"""Build the layers of a dataset: `uv run build --dataset <source> --out <dir>`.
+
+The source layers (base, human) read the source files. The robot layers (retargeted, s0, viz) read only the human
+layer, and the retargeted layer when it is not rebuilt. Each segment runs in a worker process: one bad take among
+thousands must not stop the rest, so the build lists every failure in `failed.txt` and goes on.
+"""
+
+import json
+import os
+import traceback
+from dataclasses import dataclass, field
+from functools import cache
+from multiprocessing import get_context
+from pathlib import Path
+
+import numpy as np
+import tyro
+
+from ..human import Take
+from ..layers import motion_properties, read_human, read_text, write_base, write_human
+from ..objects import repair_objects
+from ..recording import open_recording, read_recording, recording_path
+from ..retarget import (
+  joint_names,
+  load_robot,
+  read_retargeted,
+  retargeting_properties,
+  solve_span,
+  span_rows,
+  write_retargeted,
+)
+from ..s0 import Kinematics, drop_reason, feasibility, span_fields, write_s0
+from ..sources import SOURCES
+from ..spans import human_spans, kept_spans, read_spans, write_spans
+from ..viz import dataset_meshes, robot_tree, write_assets, write_blueprint, write_viz
+
+SOURCE_LAYERS = ("base", "human")
+ROBOT_LAYERS = ("retargeted", "s0", "viz")
+# A Rerun RecordingStream leaves threads behind, so a worker process ends after this many segments.
+WORKER_SEGMENTS = 32
+
+
+@dataclass
+class Build:
+  """Build options.
+
+  Attributes:
+    dataset: The source: lafan1, seed, robomocap or omomo.
+    out: The dataset folder.
+    root: The source folder. Default: `.cache/<dataset>`.
+    layers: The layers to build.
+    segments: Build only these segments.
+    limit: Build only the first `limit` segments, in name order. 0 builds all.
+    workers: Worker processes.
+    threads: omniroto threads per worker.
+  """
+
+  dataset: str
+  out: Path
+  root: Path | None = None
+  layers: tuple[str, ...] = SOURCE_LAYERS + ROBOT_LAYERS
+  segments: tuple[str, ...] = ()
+  limit: int = 0
+  workers: int = 8
+  threads: int = 1
+
+
+@dataclass
+class Job:
+  dataset: str
+  segment: str
+  path: Path | None
+  root: Path | None
+  out: Path
+  layers: tuple[str, ...]
+  kept: list[tuple[float, float]] = field(default_factory=list)
+
+
+def source_layers(job: Job) -> list[dict]:
+  """Write the base and human layers of a segment, and return the span rows of its human layer."""
+  source = SOURCES[job.dataset]
+  take: Take = source.read_take(job.path, job.root)
+  objects = None if take.objects is None else repair_objects(take.objects, take.human)
+  properties = {"motion": motion_properties(job.dataset, take.human, objects, take.labels)}
+  if "base" in job.layers:
+    with open_recording(job.out, "base", job.segment, properties) as stream:
+      write_base(stream, take.base, take.labels.text)
+  if "human" in job.layers:
+    with open_recording(job.out, "human", job.segment, properties) as stream:
+      write_human(stream, take.human, objects)
+  return human_spans(job.segment, take.human, objects, take.labels)
+
+
+@cache
+def robot_state():
+  robot = load_robot()
+  return robot, joint_names(robot), Kinematics(robot.model_path), robot_tree()
+
+
+def robot_layers(job: Job) -> list[dict]:
+  """Write the robot layers of a segment from its human layer, and return its retargeted span rows."""
+  robot, names, kinematics, tree = robot_state()
+  recording = read_recording(recording_path(job.out, "human", job.segment))
+  human, objects = read_human(recording)
+  motion = recording.properties["motion"]
+  if "retargeted" in job.layers:
+    meshes = dataset_meshes(job.out)
+    solutions = [solve_span(human, objects, start, end, job.dataset, robot, meshes) for start, end in job.kept]
+    properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
+    with open_recording(job.out, "retargeted", job.segment, properties) as stream:
+      write_retargeted(stream, names, solutions)
+  else:
+    retargeted = read_retargeted(read_recording(recording_path(job.out, "retargeted", job.segment)))
+    solutions = retargeted[1]
+    properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
+  spans = [span_fields(solution, kinematics) for solution in solutions]
+  if "s0" in job.layers:
+    measured = feasibility(spans)
+    reason = drop_reason(bool(motion["keyword_ok"][0]), measured)
+    retargeting = {**properties["retargeting"], **measured, "drop_reason": reason}
+    with open_recording(job.out, "s0", job.segment, {"motion": motion, "retargeting": retargeting}) as stream:
+      write_s0(stream, names, spans, kinematics.key_offsets)
+  if "viz" in job.layers:
+    with open_recording(job.out, "viz", job.segment, properties) as stream:
+      text = read_text(recording_path(job.out, "base", job.segment))
+      write_viz(stream, tree, names, solutions, spans, human, objects, text)
+  return span_rows(job.segment, solutions)
+
+
+def run(job: Job) -> tuple[str, str | None, list[dict]]:
+  try:
+    rows = source_layers(job) if job.path is not None else robot_layers(job)
+    return job.segment, None, rows
+  except Exception:  # noqa: BLE001 -- the parent lists every failed segment
+    return job.segment, traceback.format_exc(limit=4), []
+
+
+def run_all(jobs: list[Job], workers: int, label: str, out: Path) -> list[dict]:
+  rows, failed = [], []
+  context = get_context("spawn")
+  with context.Pool(workers, maxtasksperchild=WORKER_SEGMENTS) as pool:
+    for done, (segment, error, segment_rows) in enumerate(pool.imap_unordered(run, jobs, chunksize=1), start=1):
+      rows += segment_rows
+      if error:
+        failed.append(f"{segment}\n{error}")
+      if done % 100 == 0 or done == len(jobs):
+        print(f"{label}: {done}/{len(jobs)} segments, {len(failed)} failed", flush=True)
+  if failed:
+    with (out / "failed.txt").open("a") as file:
+      file.write("\n".join(failed) + "\n")
+  return rows
+
+
+def merge_spans(path: Path, rows: list[dict], segments: set[str]) -> None:
+  """Replace the rows of `segments` in a span table file with `rows`."""
+  write_spans(path, [row for row in read_spans(path) if row["rerun_segment_id"] not in segments] + rows)
+
+
+def build(options: Build) -> None:
+  source = SOURCES[options.dataset]
+  root = options.root or Path(".cache") / options.dataset
+  out = options.out
+  out.mkdir(parents=True, exist_ok=True)
+  # omniroto reads its thread count when a solve starts, in each spawned worker.
+  os.environ["ROTO_THREADS"] = str(options.threads)
+
+  if any(layer in options.layers for layer in SOURCE_LAYERS):
+    paths = {source.segment_name(path): path for path in source.takes(root)}
+    names = sorted(name for name in paths if not options.segments or name in options.segments)
+    names = names[: options.limit] if options.limit else names
+    write_assets(out, source.object_meshes(root) if hasattr(source, "object_meshes") else {})
+    jobs = [Job(options.dataset, name, paths[name], root, out, options.layers) for name in names]
+    rows = run_all(jobs, options.workers, "source layers", out)
+    merge_spans(out / "spans" / "human.parquet", rows, set(names))
+
+  if any(layer in options.layers for layer in ROBOT_LAYERS):
+    kept = kept_spans(read_spans(out / "spans" / "human.parquet"))
+    names = sorted(
+      name
+      for name in kept
+      if (not options.segments or name in options.segments) and recording_path(out, "human", name).exists()
+    )
+    names = names[: options.limit] if options.limit else names
+    jobs = [Job(options.dataset, name, None, None, out, options.layers, kept[name]) for name in names]
+    rows = run_all(jobs, options.workers, "robot layers", out)
+    if "retargeted" in options.layers:
+      merge_spans(out / "spans" / "retargeted.parquet", rows, set(names))
+    write_blueprint(out)
+  summary = {
+    "dataset": options.dataset,
+    "layers": list(options.layers),
+    "segments": len(list((out / "human").glob("*.rrd"))) if (out / "human").exists() else 0,
+  }
+  print(json.dumps(summary), flush=True)
+
+
+def main() -> None:
+  np.seterr(all="ignore")
+  build(tyro.cli(Build))

@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.ruff_cache/
+.cache/
+motion_rrd/
+tests_out/
+logs/

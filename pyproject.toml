@@ -1,0 +1,37 @@
+[project]
+name = "lite-motion-retargeting"
+version = "0.1.0"
+description = "Human motion datasets retargeted to the Berkeley Humanoid Lite Pro with omniroto, as Rerun datasets."
+readme = "README.md"
+requires-python = "==3.14.*"
+dependencies = [
+  # omniroto pins numpy, scipy and mujoco-core to exact versions, for solutions that repeat bit for bit.
+  "roto-motion @ git+https://github.com/T-K-233/omniroto@7c3d8847879214953cf6fff47e1314490def28da",
+  "rerun-sdk[catalog]==0.44.0",
+  "huggingface_hub>=1.0",
+  # OMOMO ships its sequences as joblib pickles.
+  "joblib>=1.5",
+  "tyro>=0.9",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[project.scripts]
+download = "lite_motion_retargeting.scripts.download:main"
+build = "lite_motion_retargeting.scripts.build:main"
+serve = "lite_motion_retargeting.scripts.serve:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.ruff]
+line-length = 120
+indent-width = 2
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

@@ -1,0 +1,65 @@
+# Dataset format
+
+The terms are those of Rerun datasets. A **dataset** holds the takes of one source. A **segment** is one take; its ID is
+the recording ID and the file stem. A **layer** is one stage of the pipeline; each segment has one **recording** (an
+`.rrd` file) per layer. **Properties** are static facts of a recording, in groups. A **span table** lists time spans
+of the segments.
+
+```
+<dataset>/
+  base/<segment>.rrd        human/<segment>.rrd        retargeted/<segment>.rrd
+  s0/<segment>.rrd          viz/<segment>.rrd
+  spans/human.parquet       spans/retargeted.parquet
+  assets/lite_pro.rrd       assets/objects.rrd         assets/objects/<type>.obj
+  blueprint.rbl             failed.txt
+```
+
+## Conventions
+
+- World: z up, metres, right-handed, the floor at z = 0.
+- Recordings store quaternions as xyzw (Rerun). Python arrays in this repo are wxyz.
+- Timelines: `time` (duration, source seconds) in every layer. `robot_time` (duration, robot seconds) in the robot
+  layers. `step` (sequence, 50 Hz index, `robot_time = step / 50`) in s0.
+- The robot plays a source of scale s at sqrt(s) of its speed (omniroto's time rule), so `robot_time = sqrt(s) * time`
+  in a segment. For Lite Pro, s is about 0.80 on SEED and 0.75 to 1.05 on the other sources.
+
+## Layers
+
+| Layer | Timelines | Entities |
+| --- | --- | --- |
+| base | time | `/base/info` (static facts of the source), `/base/channels` (one float32 component per channel, as published), `/base/text` (task text over time) |
+| human | time | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
+| retargeted | time, robot_time | `/retargeted/info` (joint names), `/retargeted/spans` (start, frames, floor, objects and solver facts of each span), `/retargeted/root`, `/retargeted/joint_positions` (30 Hz) |
+| s0 | time, robot_time, step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
+| viz | time, robot_time | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
+
+The human layer keeps the T-pose of each body: facing +x, the left arm along +y, palms down. A rest-normalized
+rotation (world rotation times the inverse rest rotation) is the identity in the T-pose for every source.
+
+## Properties
+
+- `motion` (every layer): source, skeleton, source rate, frames, duration, split, filled time, jumps per minute,
+  objects, `mirror`, `keyword_ok`, and source facts such as the SEED category or the RoboMoCap primitive.
+- `retargeting` (robot layers): robot, mode (`roto` or `omniroto`), scale, span count, robot duration, omniroto version
+  and commit. s0 adds the SuperMimic measurements and `drop_reason`: the first check that fails (`keyword`,
+  `elevated_support`, `ground_penetration`, `floating_feet`), or empty.
+
+## Spans
+
+`spans/human.parquet` has one row per span: `rerun_segment_id`, `rerun_span_id`, `time:start` and `time:end`
+(inclusive), `kind` (`kept`, `dropped` or `trial`), `reason`, `text`. The dropped reasons:
+
+| Reason | When |
+| --- | --- |
+| `filled` | The reader filled more than 0.5 s in a row (no pose, or a pose that flipped). |
+| `jump` | A body turns faster than 30 rad/s between two source frames. |
+| `reset` | Outside the annotated trials (RoboMoCap). |
+| `object_lost` | The tracker lost an object for more than 0.5 s, and the hands do not explain its move. |
+
+The robot layers hold only the kept spans of 2 s or more, one omniroto solve per span. `spans/retargeted.parquet` has
+one row per solved span, with its scale, floor, mode, solver facts and omniroto QA record (JSON).
+
+## Splits
+
+A source split is kept (RoboMoCap, OMOMO). Otherwise a fixed hash of the group key gives 90% train, 5% val and 5% test.
+Takes of one group (a SEED take, its mirror and its cuts) get one split.

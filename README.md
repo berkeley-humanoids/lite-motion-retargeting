@@ -1,3 +1,76 @@
 # Lite Motion Retargeting
 
-Human motion datasets retargeted to the Berkeley Humanoid Lite Pro with omniroto, as Rerun datasets.
+Lite Motion Retargeting (LMR) converts human motion datasets into Rerun datasets for the Berkeley Humanoid Lite Pro.
+[omniroto](https://github.com/T-K-233/omniroto) does the retargeting. The datasets follow the Fluctlight motion
+dataset format (`docs/dataset.md`): one Rerun dataset per source, one segment per take, one recording per segment and
+layer.
+
+```
+source files --read--> base, human --omniroto--> retargeted --> s0, viz
+```
+
+The `human` layer holds each take in one world for all sources: z up, metres, the floor at z = 0, every joint of the
+source skeleton. The robot layers read only the `human` layer. Each robot frame has two times: `time` (source seconds)
+and `robot_time` (robot seconds, `sqrt(scale) * time`).
+
+## Sources
+
+| Dataset | Takes | Skeleton | omniroto input | Mode | Terms |
+| --- | --- | --- | --- | --- | --- |
+| `lafan1` | 77 BVH, 30 Hz | LAFAN1, 22 joints | 19 bodies | roto | CC BY-NC-ND 4.0, Ubisoft La Forge |
+| `seed` | 142,220 BVH, 120 Hz | SOMA Uniform, 78 joints | SOMA rig | roto | BONES-SEED terms, no redistribution, credit Bones Studio |
+| `robomocap` | 4,746 sessions, 120 Hz | Nokov, 23 joints, objects | 19 bodies + objects | OmniRoto | CC BY 4.0, credit BitRobot |
+| `omomo` | 5,882 sequences, 30 Hz | SMPL-X, 24 joints, objects | 19 bodies + objects | OmniRoto | no stated terms: keep private |
+
+RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
+recovery. Each source module (`src/lite_motion_retargeting/sources/`) tells how its reader works.
+
+## Setup
+
+Python 3.14 and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+```
+
+The retargeting needs omniroto's SOMA rig at `.cache/soma_rig.npz`. It holds the BONES-SEED SOMA shapes, so it is not
+in git. Build it with `roto prepare --bones-seed <seed folder> --soma-rig .cache/soma_rig.npz` from an omniroto
+checkout, or copy it. The reference rig has md5 `b4d94b898fd5b5c48f32c9b9b903894b`.
+
+## Run
+
+```bash
+uv run download --dataset lafan1                         # into .cache/lafan1
+uv run build --dataset lafan1 --out motion_rrd/lafan1     # all layers
+uv run build --dataset seed --out motion_rrd/seed --layers s0 viz --workers 48  # rebuild robot layers only
+uv run serve --datasets lafan1=motion_rrd/lafan1          # catalog server on 127.0.0.1:51234
+rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
+```
+
+`--segments` and `--limit` build part of a dataset. A failed segment goes to `failed.txt`, and the build goes on. In the
+viewer, play `robot_time` to see the robot at its own speed (the human slows to match), or `time` to see the source at
+its own speed.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `src/lite_motion_retargeting/sources/` | One reader per source: download, takes, base layer, human layer, objects, labels |
+| `src/lite_motion_retargeting/human.py` | The types of a take, and the 19-body map of each skeleton |
+| `src/lite_motion_retargeting/objects.py` | Repair of object poses from the hands |
+| `src/lite_motion_retargeting/spans.py` | Span tables: kept and dropped spans of the human layer |
+| `src/lite_motion_retargeting/layers.py` | Write the base and human layers, read the human layer |
+| `src/lite_motion_retargeting/retarget.py` | The omniroto bridge and the retargeted layer |
+| `src/lite_motion_retargeting/s0.py` | The s0 layer at 50 Hz, and the SuperMimic filter |
+| `src/lite_motion_retargeting/viz.py` | The viz layer, the dataset assets, and the blueprint |
+| `src/lite_motion_retargeting/recording.py` | Read and write Rerun recordings |
+| `src/lite_motion_retargeting/scripts/` | `download`, `build`, `serve` |
+| `assets/lite_pro/` | The omniroto asset of Lite Pro |
+| `docs/dataset.md` | The dataset format |
+
+## Constraints
+
+- BONES-SEED and OMOMO data must stay private: do not upload or publish them, or datasets built from them.
+- The catalog server keeps every registered file open and about 0.3 MB of memory per file. Raise `ulimit -n`, and serve
+  a sample of SEED (`--segments`), not all of it.
+- omniroto pins numpy, scipy and mujoco-core to exact versions, so that a solve gives the same result on each run.

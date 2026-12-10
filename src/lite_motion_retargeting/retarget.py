@@ -48,6 +48,10 @@ ROBOT = REPOSITORY / "assets" / "lite_pro"
 SOMA_RIG = REPOSITORY / ".cache" / "soma_rig.npz"
 # Sources whose segments solve with the object terms of OmniRoto, with or without objects in a span.
 OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
+# omniroto's iteration cap in OmniRoto mode. Its default, 30, stops some solves with objects before they converge, with
+# bodies up to 16 cm from the converged pose. On the HiPHI and OMOMO pilots, 100 gives the result of 300 on 9 of the
+# 10 spans that stop at 30.
+OMNI_MAX_ITER = 100
 
 
 @dataclass
@@ -179,7 +183,11 @@ def solve_span(
     clip = body19_clip(human, objects, lo, hi, robot, meshes)
     clip = clip if omni else body19.without_objects(clip)
   problem = roto.build_problem(clip, robot)
-  qpos, info = roto.omni.solve(problem, roto.omni.OmniConfig()) if omni else roto.solve(problem, roto.SqpConfig())
+  qpos, info = (
+    roto.omni.solve(problem, roto.omni.OmniConfig(max_iter=OMNI_MAX_ITER))
+    if omni
+    else roto.solve(problem, roto.SqpConfig())
+  )
   # clip_qa reads the floor and scale of the clip from the solver info, as `roto.retarget.clip.solve_clip` gives it.
   info.update(clip.info)
   model = kin.load_model(robot.model_path)

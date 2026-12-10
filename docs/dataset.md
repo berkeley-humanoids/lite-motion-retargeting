@@ -39,10 +39,10 @@ The layer that omniroto fills is named after its robot: `lite` holds the motion 
 The human layer keeps the T-pose of each body: facing +x, the left arm along +y, palms down. A rest-normalized
 rotation (world rotation times the inverse rest rotation) is the identity in the T-pose for every source.
 
-The human layer fills the jumps of the source. Where a body turns faster than 30 rad/s from one frame to the next, a slerp
-of its world rotation replaces the jump, at 24 rad/s or less and over 0.5 s or less. One slerp bridges a flip pair: a
-jump that the next jump of the same body undoes within 0.5 s. The bodies below a filled body move with it. Every body
-is filled, fingers too, and `/human/filled` marks the filled frames.
+The human layer fills the jumps of the source. Where a body turns faster than 30 rad/s from one frame to the next, a
+slerp of its world rotation replaces the jump, at 24 rad/s or less and over 0.5 s or less. One slerp bridges a flip
+pair: a jump that the next jump of the same body undoes within 0.5 s. The bodies below a filled body move with it.
+Every body is filled, fingers too, and `/human/filled` marks the filled frames.
 
 ## Properties
 
@@ -66,7 +66,8 @@ is filled, fingers too, and `/human/filled` marks the filled frames.
 | `reset` | Outside the annotated trials (RoboMoCap). |
 | `object_lost` | The tracker lost an object for more than 0.5 s, and the hands do not explain its move. |
 
-The robot layers hold only the kept spans of 2 s or more, one omniroto solve per span. `spans/lite.parquet` has
+The robot layers hold only the kept spans of 2 s or more, one omniroto solve per span. OmniRoto mode stops a solve
+after 100 iterations (omniroto's default is 30), roto mode after 30. `spans/lite.parquet` has
 one row per solved span: its bounds in robot time, its bounds in human time (`human_time_start_s`, `human_time_end_s`),
 its scale, floor, mode, solver facts and omniroto QA record (JSON).
 

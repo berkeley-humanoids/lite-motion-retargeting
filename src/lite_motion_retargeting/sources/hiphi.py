@@ -6,7 +6,9 @@ A motion is one package, `HiPHI/data/<frame>/<lu>/<motion id>/`, under the Frame
 it. `motion_actor.bvh` holds the body: 55 joints with fingers, y up, centimetres. Its zero pose is a T-pose that faces
 +z, with the left arm along +x and the palms down. `metadata.json` holds the task text, the anonymous performer ID and
 the objects. An object has one pose per BVH frame in `object_tracks/<object id>.csv`, in metres in the world of the
-BVH, and a mesh in `object_meshes/<mesh id>.obj`, in centimetres. A mirror uses the mirrored mesh, `<mesh id>__mirror`.
+BVH, and a mesh in `object_meshes/<mesh id>.obj`, in centimetres.
+
+The dataset leaves out the mirrors, the packages `<motion id>__mirror`: each is an exact mirror of its original.
 """
 
 import json
@@ -22,6 +24,7 @@ from ..human import Human, Labels, Objects, Take, rest_positions, wxyz
 from .bvh import BVH_TO_WORLD, bvh_base, forward_kinematics, read_bvh
 
 REPO_ID = "noitomrobotics/HiPHI"
+MIRROR = "__mirror"
 # The meshes are in centimetres.
 MESH_SCALE = 0.01
 # The labels and the words of a task text that put the performer on a seat or on an object. Such a motion fails the
@@ -33,22 +36,23 @@ SUPPORT_TEXT = re.compile(
 
 
 def download(root: Path) -> None:
-  """Fetch the release into `root`, and unpack its 32 archives into `HiPHI/data/`.
+  """Fetch the release into `root`, and unpack the originals of its 32 archives into `HiPHI/data/`.
 
-  The Hub repo is gated: accept its license on the Hub and log in first. The archives (215 GB) unpack to about 860 GB
-  of BVH text. An archive is deleted once it is unpacked.
+  The Hub repo is gated: accept its license on the Hub and log in first. The archives (215 GB) hold about 860 GB of BVH
+  text, half of it mirrors, which stay packed. An archive is deleted once it is unpacked.
   """
   snapshot_download(REPO_ID, repo_type="dataset", local_dir=root, allow_patterns=["metadata/**", "object_meshes/**"])
   for name in sorted(list_repo_files(REPO_ID, repo_type="dataset")):
     if name.startswith("data/") and name.endswith(".tar.zst"):
       archive = Path(hf_hub_download(REPO_ID, name, repo_type="dataset", local_dir=root))
       with tarfile.open(archive, "r:zst") as files:
-        files.extractall(root, filter="data")
+        files.extractall(root, members=(file for file in files if MIRROR not in file.name), filter="data")
       archive.unlink()
 
 
 def takes(root: Path) -> list[Path]:
-  return sorted((root / "HiPHI" / "data").glob("*/*/*/motion_actor.bvh"))
+  paths = (root / "HiPHI" / "data").glob("*/*/*/motion_actor.bvh")
+  return sorted(path for path in paths if not path.parent.name.endswith(MIRROR))
 
 
 def segment_name(path: Path) -> str:
@@ -95,8 +99,8 @@ def _objects(path: Path, entries: list[dict], root: Path, frames: int) -> Object
 def labels(meta: dict) -> Labels:
   """Label a motion from its metadata. The text labels the whole motion.
 
-  The group is the performer, so a performer and all of their motions, mirrors included, get one split. The height,
-  weight and gender of the performer stay out of the dataset.
+  The group is the performer, so a performer and all of their motions get one split. The height, weight and gender of
+  the performer stay out of the dataset.
   """
   text = meta["text_annotation"]
   support = meta["frame_lu"] in SUPPORT_LABELS or SUPPORT_TEXT.search(text.lower()) is not None

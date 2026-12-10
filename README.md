@@ -23,7 +23,7 @@ human time in `base` and `human`, robot time (`sqrt(scale) * human time`) in the
 | `seed` | 142,220 BVH, 120 Hz | SOMA Uniform, 78 joints | SOMA rig | roto | BONES-SEED terms, no redistribution, credit Bones Studio |
 | `robomocap` | 4,746 sessions, 120 Hz | Nokov, 23 joints, objects | 19 bodies + objects | OmniRoto | CC BY 4.0, credit BitRobot |
 | `omomo` | 5,882 sequences, 30 Hz | SMPL-X, 24 joints, objects | 19 bodies + objects | OmniRoto | no stated terms: keep private |
-| `hiphi` | 35,252 BVH (half mirrors), 90 Hz | Noitom, 55 joints, objects | 19 bodies + objects | OmniRoto | ModalityNet Open Research License: non-commercial, no redistribution, credit HiPHI, Noitom Robotics |
+| `hiphi` | 17,626 BVH (mirrors left out), 90 Hz | Noitom, 55 joints, objects | 19 bodies + objects | OmniRoto | ModalityNet Open Research License: non-commercial, no redistribution, credit HiPHI, Noitom Robotics |
 
 RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
 recovery. Each source module (`src/lite_motion_retargeting/sources/`) tells how its reader works.
@@ -74,7 +74,7 @@ rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 
 - BONES-SEED, OMOMO and HiPHI data must stay private: do not upload or publish them, or datasets built from them.
 - The HiPHI Hub repo is gated: accept its license on the Hub and log in before `uv run download --dataset hiphi`. Its
-  archives unpack to about 860 GB.
+  originals unpack to about 430 GB.
 - The catalog server keeps every registered file open and about 0.3 MB of memory per file. Raise `ulimit -n`, and serve
   a sample of SEED (`--segments`), not all of it.
 - omniroto pins numpy, scipy and mujoco-core to exact versions, so that a solve gives the same result on each run.

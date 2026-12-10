@@ -1,7 +1,8 @@
 """The base and human layers of a segment: write them from a take, and read the human layer back.
 
 The base layer holds the take as its source publishes it, on `time`. The human layer holds the take in the world of
-the dataset, on `time`: every body of the source skeleton, the frames the reader filled, and the repaired objects. It
+the dataset, on `time`: every body of the source skeleton with its jumps filled, the filled frames, and the repaired
+objects. It
 holds nothing that depends on a robot, so the retargeting reads only this layer.
 """
 
@@ -15,7 +16,6 @@ import rerun.chunk as rc
 
 from .human import Base, Human, Labels, Objects
 from .recording import Recording, send_poses, send_scalars, send_values, timelines
-from .spans import jumps_per_min
 
 # Fractions of groups in the validation and test splits, for a source that gives no split.
 VAL = 0.05
@@ -28,8 +28,18 @@ def split_of(group: str) -> str:
   return "test" if unit < TEST else "val" if unit < TEST + VAL else "train"
 
 
-def motion_properties(source: str, human: Human, objects: Objects | None, labels: Labels) -> dict:
-  """Return the `motion` properties of a segment, which every layer carries."""
+def motion_properties(
+  source: str, human: Human, objects: Objects | None, labels: Labels, source_jumps_per_min: float
+) -> dict:
+  """Return the `motion` properties of a segment, which every layer carries.
+
+  Args:
+    source: The source name.
+    human: The human of the human layer, after the jump fill.
+    objects: The repaired objects, if any.
+    labels: The labels of the take.
+    source_jumps_per_min: How many times per minute a body of the source jumps, before the fill.
+  """
   frames = len(human.pos)
   return {
     "source": source,
@@ -39,7 +49,7 @@ def motion_properties(source: str, human: Human, objects: Objects | None, labels
     "duration_s": (frames - 1) / human.fps,
     "split": labels.split or split_of(labels.group),
     "filled_s": float(human.filled.sum() / human.fps),
-    "source_jumps_per_min": jumps_per_min(human),
+    "source_jumps_per_min": source_jumps_per_min,
     **({} if objects is None else {"objects": len(objects.names)}),
     **labels.flags,
     **labels.properties,

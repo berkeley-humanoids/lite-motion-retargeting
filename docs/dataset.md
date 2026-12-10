@@ -39,9 +39,15 @@ The layer that omniroto fills is named after its robot: `lite` holds the motion 
 The human layer keeps the T-pose of each body: facing +x, the left arm along +y, palms down. A rest-normalized
 rotation (world rotation times the inverse rest rotation) is the identity in the T-pose for every source.
 
+The human layer fills the jumps of the source. Where a body turns faster than 30 rad/s from one frame to the next, a slerp
+of its world rotation replaces the jump, at 24 rad/s or less and over 0.5 s or less. One slerp bridges a flip pair: a
+jump that the next jump of the same body undoes within 0.5 s. The bodies below a filled body move with it. Every body
+is filled, fingers too, and `/human/filled` marks the filled frames.
+
 ## Properties
 
-- `motion` (every layer): source, skeleton, source rate, frames, duration, split, filled time, jumps per minute,
+- `motion` (every layer): source, skeleton, source rate, frames, duration, split, filled time, jumps per minute of
+  the source (before the fill),
   objects, `mirror`, `keyword_ok`, and source facts such as the SEED category, the RoboMoCap primitive, or the HiPHI
   frame, lexical unit and anonymous performer ID.
 - `retargeting` (robot layers): robot, mode (`roto` or `omniroto`), scale, time scale, span count, robot duration,
@@ -55,8 +61,8 @@ rotation (world rotation times the inverse rest rotation) is the identity in the
 
 | Reason | When |
 | --- | --- |
-| `filled` | The reader filled more than 0.5 s in a row (no pose, or a pose that flipped). |
-| `jump` | A body turns faster than 30 rad/s between two source frames. |
+| `filled` | More than 0.5 s in a row is filled (no pose, or a pose that jumped). |
+| `jump` | A body turns faster than 30 rad/s between two frames, at a jump that the fill could not remove. |
 | `reset` | Outside the annotated trials (RoboMoCap). |
 | `object_lost` | The tracker lost an object for more than 0.5 s, and the hands do not explain its move. |
 

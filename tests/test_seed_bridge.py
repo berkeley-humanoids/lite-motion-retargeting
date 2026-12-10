@@ -20,7 +20,7 @@ def test_soma_targets_match_omniroto(tmp_path: Path):
   for path in seed.takes(ROOT)[:2]:
     take = seed.read_take(path, ROOT)
     with open_recording(
-      tmp_path, "human", path.stem, {"motion": motion_properties("seed", take.human, None, take.labels)}
+      tmp_path, "human", path.stem, {"motion": motion_properties("seed", take.human, None, take.labels, 0.0)}
     ) as stream:
       write_human(stream, take.human, None)
     human, _ = read_human(read_recording(tmp_path / "human" / f"{path.stem}.rrd"))

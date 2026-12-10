@@ -45,7 +45,7 @@ def test_human_layer_round_trip(tmp_path: Path):
   human, objects = random_take()
   labels = Labels([(0.0, "walk")], "group", {"mirror": False, "keyword_ok": True})
   with open_recording(
-    tmp_path, "human", "take", {"motion": motion_properties("test", human, objects, labels)}
+    tmp_path, "human", "take", {"motion": motion_properties("test", human, objects, labels, 0.0)}
   ) as stream:
     write_human(stream, human, objects)
   read, read_objects = read_human(read_recording(tmp_path / "human" / "take.rrd"))

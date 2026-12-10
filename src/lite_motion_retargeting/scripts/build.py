@@ -31,7 +31,7 @@ from ..retarget import (
 )
 from ..s0 import Kinematics, drop_reason, feasibility, span_fields, write_s0
 from ..sources import SOURCES
-from ..spans import human_spans, kept_spans, read_spans, write_spans
+from ..spans import fill_jumps, human_spans, jumps_per_min, kept_spans, read_spans, write_spans
 from ..viz import dataset_meshes, robot_tree, write_assets, write_blueprint, write_viz
 
 SOURCE_LAYERS = ("base", "human")
@@ -80,15 +80,16 @@ def source_layers(job: Job) -> list[dict]:
   """Write the base and human layers of a segment, and return the span rows of its human layer."""
   source = SOURCES[job.dataset]
   take: Take = source.read_take(job.path, job.root)
-  objects = None if take.objects is None else repair_objects(take.objects, take.human)
-  properties = {"motion": motion_properties(job.dataset, take.human, objects, take.labels)}
+  human = fill_jumps(take.human)
+  objects = None if take.objects is None else repair_objects(take.objects, human)
+  properties = {"motion": motion_properties(job.dataset, human, objects, take.labels, jumps_per_min(take.human))}
   if "base" in job.layers:
     with open_recording(job.out, "base", job.segment, properties) as stream:
       write_base(stream, take.base, take.labels.text)
   if "human" in job.layers:
     with open_recording(job.out, "human", job.segment, properties) as stream:
-      write_human(stream, take.human, objects)
-  return human_spans(job.segment, take.human, objects, take.labels)
+      write_human(stream, human, objects)
+  return human_spans(job.segment, human, objects, take.labels)
 
 
 @cache

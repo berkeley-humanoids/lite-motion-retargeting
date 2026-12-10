@@ -223,7 +223,8 @@ def write_retargeted(stream: rr.RecordingStream, names: list[str], solutions: li
       start_s=[solution.start for solution in solutions],
       frames=[len(solution.qpos) for solution in solutions],
       floor_m=[solution.floor for solution in solutions],
-      objects=[" ".join(solution.objects) for solution in solutions],
+      # Rerun fixes the type of an AnyValues name for the process, and the `objects` property is a count.
+      object_names=[" ".join(solution.objects) for solution in solutions],
       info=[json.dumps(solution.info) for solution in solutions],
     ),
     static=True,
@@ -243,7 +244,7 @@ def read_retargeted(recording: Recording) -> tuple[list[str], list[Solution]]:
   scale = float(recording.properties["retargeting"]["scale"][0])
   solutions, first = [], 0
   for start, frames, floor, objects, info in zip(
-    spans["start_s"], spans["frames"], spans["floor_m"], spans["objects"], spans["info"]
+    spans["start_s"], spans["frames"], spans["floor_m"], spans["object_names"], spans["info"]
   ):
     rows = slice(first, first + int(frames))
     qpos = np.concatenate(
@@ -278,7 +279,7 @@ def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
         "iterations": info["iterations"],
         "reason": info["reason"],
         "solve_s": info["solve_s"],
-        "objects": " ".join(solution.objects),
+        "object_names": " ".join(solution.objects),
         "qa": json.dumps(info["qa"]),
       }
     )

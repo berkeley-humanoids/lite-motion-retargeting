@@ -30,7 +30,7 @@ of the segments.
 | --- | --- | --- |
 | base | time (human) | `/base/info` (static facts of the source), `/base/channels` (one float32 component per channel, as published), `/base/text` (task text over time) |
 | human | time (human) | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
-| retargeted | time (robot) | `/retargeted/info` (joint names), `/retargeted/spans` (start, frames, floor, objects and solver facts of each span), `/retargeted/root`, `/retargeted/joint_positions` (30 Hz) |
+| retargeted | time (robot) | `/retargeted/info` (joint names), `/retargeted/spans` (start, frames, floor, object names and solver facts of each span), `/retargeted/root`, `/retargeted/joint_positions` (30 Hz) |
 | s0 | time (robot), step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
 | viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
 

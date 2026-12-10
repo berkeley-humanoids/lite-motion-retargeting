@@ -18,20 +18,21 @@ of the segments.
 
 - World: z up, metres, right-handed, the floor at z = 0.
 - Recordings store quaternions as xyzw (Rerun). Python arrays in this repo are wxyz.
-- Timelines: `time` (duration, source seconds) in every layer. `robot_time` (duration, robot seconds) in the robot
-  layers. `step` (sequence, 50 Hz index, `robot_time = step / 50`) in s0.
-- The robot plays a source of scale s at sqrt(s) of its speed (omniroto's time rule), so `robot_time = sqrt(s) * time`
-  in a segment. For Lite Pro, s is about 0.80 on SEED and 0.75 to 1.05 on the other sources.
+- Timelines: `time` (duration, seconds) in every layer, on the clock of that layer: human time in base and human,
+  robot time in retargeted, s0 and viz. `step` (sequence, 50 Hz index, `time = step / 50`) in s0.
+- A robot of scale s plays a source at sqrt(s) of its speed (omniroto's time rule): `robot time = time_scale * human
+  time` in a segment, with `time_scale = sqrt(s)` in the `retargeting` properties. For Lite Pro, s is about 0.80 on SEED
+  and 0.75 to 1.05 on the other sources.
 
 ## Layers
 
 | Layer | Timelines | Entities |
 | --- | --- | --- |
-| base | time | `/base/info` (static facts of the source), `/base/channels` (one float32 component per channel, as published), `/base/text` (task text over time) |
-| human | time | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
-| retargeted | time, robot_time | `/retargeted/info` (joint names), `/retargeted/spans` (start, frames, floor, objects and solver facts of each span), `/retargeted/root`, `/retargeted/joint_positions` (30 Hz) |
-| s0 | time, robot_time, step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
-| viz | time, robot_time | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
+| base | time (human) | `/base/info` (static facts of the source), `/base/channels` (one float32 component per channel, as published), `/base/text` (task text over time) |
+| human | time (human) | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
+| retargeted | time (robot) | `/retargeted/info` (joint names), `/retargeted/spans` (start, frames, floor, objects and solver facts of each span), `/retargeted/root`, `/retargeted/joint_positions` (30 Hz) |
+| s0 | time (robot), step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
+| viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
 
 The human layer keeps the T-pose of each body: facing +x, the left arm along +y, palms down. A rest-normalized
 rotation (world rotation times the inverse rest rotation) is the identity in the T-pose for every source.
@@ -40,13 +41,13 @@ rotation (world rotation times the inverse rest rotation) is the identity in the
 
 - `motion` (every layer): source, skeleton, source rate, frames, duration, split, filled time, jumps per minute,
   objects, `mirror`, `keyword_ok`, and source facts such as the SEED category or the RoboMoCap primitive.
-- `retargeting` (robot layers): robot, mode (`roto` or `omniroto`), scale, span count, robot duration, omniroto version
-  and commit. s0 adds the SuperMimic measurements and `drop_reason`: the first check that fails (`keyword`,
+- `retargeting` (robot layers): robot, mode (`roto` or `omniroto`), scale, time scale, span count, robot duration,
+  omniroto version and commit. s0 adds the SuperMimic measurements and `drop_reason`: the first check that fails (`keyword`,
   `elevated_support`, `ground_penetration`, `floating_feet`), or empty.
 
 ## Spans
 
-`spans/human.parquet` has one row per span: `rerun_segment_id`, `rerun_span_id`, `time:start` and `time:end`
+`spans/human.parquet` has one row per span, in human time: `rerun_segment_id`, `rerun_span_id`, `time:start` and `time:end`
 (inclusive), `kind` (`kept`, `dropped` or `trial`), `reason`, `text`. The dropped reasons:
 
 | Reason | When |
@@ -57,7 +58,8 @@ rotation (world rotation times the inverse rest rotation) is the identity in the
 | `object_lost` | The tracker lost an object for more than 0.5 s, and the hands do not explain its move. |
 
 The robot layers hold only the kept spans of 2 s or more, one omniroto solve per span. `spans/retargeted.parquet` has
-one row per solved span, with its scale, floor, mode, solver facts and omniroto QA record (JSON).
+one row per solved span: its bounds in robot time, its bounds in human time (`human_time_start_s`, `human_time_end_s`),
+its scale, floor, mode, solver facts and omniroto QA record (JSON).
 
 ## Splits
 

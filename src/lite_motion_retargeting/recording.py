@@ -18,7 +18,7 @@ import rerun.chunk as rc
 
 APPLICATION_ID = "lite-motion-dataset"
 LAYERS = ("base", "human", "retargeted", "s0", "viz")
-TIMELINES = ("time", "robot_time", "step")
+TIMELINES = ("time", "step")
 
 
 def recording_path(dataset: Path, layer: str, segment: str) -> Path:
@@ -49,13 +49,9 @@ def open_recording(
   part.replace(path)
 
 
-def timelines(
-  time: np.ndarray, robot_time: np.ndarray | None = None, step: np.ndarray | None = None
-) -> list[rr.TimeColumn]:
-  """Return the timelines of rows at `time` (source seconds), `robot_time` (robot seconds) and `step` (50 Hz index)."""
+def timelines(time: np.ndarray, step: np.ndarray | None = None) -> list[rr.TimeColumn]:
+  """Return the timelines of rows at `time` (seconds on the clock of the layer) and `step` (50 Hz index)."""
   columns = [rr.TimeColumn("time", duration=time)]
-  if robot_time is not None:
-    columns.append(rr.TimeColumn("robot_time", duration=robot_time))
   if step is not None:
     columns.append(rr.TimeColumn("step", sequence=step))
   return columns
@@ -107,8 +103,8 @@ class Recording:
   """What a recording holds, by entity path and by component.
 
   `static[entity][name]` is a numpy array, or a list for strings. A component of a series is a (rows, N) array, or a
-  list of one value per row if the rows hold different counts. A series also holds its timelines: `time` and
-  `robot_time` in seconds, `step` as an index.
+  list of one value per row if the rows hold different counts. A series also holds its timelines: `time` in
+  seconds, `step` as an index.
   """
 
   properties: dict[str, dict]

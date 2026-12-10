@@ -10,8 +10,8 @@ source files --read--> base, human --omniroto--> retargeted --> s0, viz
 ```
 
 The `human` layer holds each take in one world for all sources: z up, metres, the floor at z = 0, every joint of the
-source skeleton. The robot layers read only the `human` layer. Each robot frame has two times: `time` (source seconds)
-and `robot_time` (robot seconds, `sqrt(scale) * time`).
+source skeleton. The robot layers read only the `human` layer. The `time` timeline of each layer runs on its own clock:
+human time in `base` and `human`, robot time (`sqrt(scale) * human time`) in the robot layers.
 
 ## Sources
 
@@ -47,9 +47,8 @@ uv run serve --datasets lafan1=motion_rrd/lafan1          # catalog server on 12
 rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 ```
 
-`--segments` and `--limit` build part of a dataset. A failed segment goes to `failed.txt`, and the build goes on. In the
-viewer, play `robot_time` to see the robot at its own speed (the human slows to match), or `time` to see the source at
-its own speed.
+`--segments` and `--limit` build part of a dataset. A failed segment goes to `failed.txt`, and the build goes on. The
+`viz` layer draws the human on robot time, in step with the robot.
 
 ## Layout
 

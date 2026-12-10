@@ -1,9 +1,8 @@
 """What the viewer draws: the viz layer of a segment, the shared assets of a dataset, and its blueprint.
 
 The viz layer draws in the robot world: the robot, the human scaled into that world as a stick figure, the objects as
-boxes around their meshes (markers for an object without a mesh), and the planted soles. Each row has both clocks.
-Play the `time` timeline to see the source at its own speed, and `robot_time` to see the robot at its own speed, with
-the human slowed to match it.
+boxes around their meshes (markers for an object without a mesh), and the planted soles. Its `time` is robot time, as
+in the other robot layers: one second of the human lasts `time_scale` seconds, in step with the robot.
 """
 
 import shutil
@@ -101,9 +100,9 @@ def write_viz(
   text: list[tuple[float, str]],
 ) -> None:
   """Write the robot of each solved span, the human, the objects and the planted soles in the robot world, and the
-  task text of the base layer on both clocks."""
+  task text of the base layer, all on robot time."""
   for solution in solutions:
-    indexes = timelines(*solution.times())
+    indexes = timelines(solution.times()[1])
     frames = len(solution.qpos)
     stream.send_columns(
       "/viz/base",
@@ -126,13 +125,13 @@ def write_viz(
   scale = solutions[0].scale
   # The viewer needs no more than DRAW_FPS of the human and the objects.
   frames = np.arange(0, len(human.pos), max(1, round(human.fps / DRAW_FPS)))
-  time = frames / human.fps
-  floor = np.zeros(len(time))
+  human_time = frames / human.fps
+  floor = np.zeros(len(human_time))
   for solution in solutions:
     span_time, _ = solution.times()
-    floor[(time >= span_time[0] - 1e-6) & (time <= span_time[-1] + 1e-6)] = solution.floor
+    floor[(human_time >= span_time[0] - 1e-6) & (human_time <= span_time[-1] + 1e-6)] = solution.floor
   down = np.stack([np.zeros_like(floor), np.zeros_like(floor), floor], axis=1)
-  indexes = timelines(time, np.sqrt(scale) * time)
+  indexes = timelines(np.sqrt(scale) * human_time)
   points = scale * (human.pos[frames] - down[:, None])
   pairs = np.array([(parent, child) for child, parent in enumerate(human.parents) if parent >= 0])
   _send_sticks(stream, "/viz/human/skeleton", indexes, points, pairs, [255, 150, 40])
@@ -143,7 +142,7 @@ def write_viz(
   starts = np.array([start for start, _ in text])
   stream.send_columns(
     "/viz/text",
-    indexes=timelines(starts, np.sqrt(scale) * starts),
+    indexes=timelines(np.sqrt(scale) * starts),
     columns=rr.TextDocument.columns(text=[words for _, words in text]),
   )
 
@@ -153,7 +152,7 @@ def write_viz(
   for span, planted in contacts:
     stream.send_columns(
       "/viz/contacts",
-      indexes=timelines(span.time, span.step / FPS),
+      indexes=timelines(span.step / FPS),
       columns=rr.Points3D.columns(positions=span.soles[planted].astype(np.float32)).partition(planted.sum(axis=1)),
     )
 
@@ -181,7 +180,7 @@ def write_viz(
   if objects.markers.shape[2]:
     markers = objects.markers[:, frames]
     markers = scale * (np.where(~boxed[:, None, None, None], markers, np.nan) - down[None, :, None])
-    markers = np.swapaxes(markers, 0, 1).reshape(len(time), -1, 3)
+    markers = np.swapaxes(markers, 0, 1).reshape(len(frames), -1, 3)
     seen = ~np.isnan(markers[..., 0])
     stream.log("/viz/objects/markers", rr.CoordinateFrame(frame=WORLD), static=True)
     stream.log("/viz/objects/markers", rr.Points3D.from_fields(colors=[90, 140, 230], radii=0.015), static=True)
@@ -195,7 +194,7 @@ def write_viz(
 def write_blueprint(dataset: Path) -> None:
   """Write `blueprint.rbl`: the robot and the human in 3D, beside the velocity labels and the task text.
 
-  The view opens on `robot_time`. The 19-body figure is hidden: show it in the viewer to see what omniroto reads.
+  The 19-body figure is hidden: show it in the viewer to see what omniroto reads.
   """
   rrb.Blueprint(
     rrb.Horizontal(
@@ -216,5 +215,5 @@ def write_blueprint(dataset: Path) -> None:
       ),
       column_shares=[3, 1],
     ),
-    rrb.TimePanel(state="expanded", timeline="robot_time"),
+    rrb.TimePanel(state="expanded", timeline="time"),
   ).save(APPLICATION_ID, dataset / "blueprint.rbl")

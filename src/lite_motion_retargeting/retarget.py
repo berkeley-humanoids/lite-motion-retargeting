@@ -11,8 +11,9 @@ The bridge reads only the human layer, and feeds omniroto in one of two ways:
 - any other skeleton: the 19 bodies of `roto.omni.body19`, with rest-normalized rotations, and the objects.
 
 omniroto runs on its own clock. A source of scale s plays at sqrt(s) of its speed on the robot (`roto.datasets.timing`,
-the time rule of a pendulum), at 30 Hz. So each robot frame has two times: `robot_time`, the time of the robot, and
-`time`, the source time of the human pose it copies. `robot_time = sqrt(s) * time` everywhere in a segment.
+the time rule of a pendulum), at 30 Hz. So a robot frame has a robot time, and the human time of the pose it copies:
+`robot time = time_scale * human time`, with `time_scale = sqrt(s)`, everywhere in a segment. The `time` timeline of
+each layer runs on the clock of that layer: human time in the base and human layers, robot time in the robot layers.
 
 The robot world is the human world scaled by s about the origin, with the floor that omniroto estimates for the span
 moved to z = 0: a human point p maps to `s * (p - [0, 0, floor])`.
@@ -70,7 +71,7 @@ class Solution:
   info: dict
 
   def times(self) -> tuple[np.ndarray, np.ndarray]:
-    """Return the `time` and `robot_time` of each frame, s."""
+    """Return the human time and the robot time of each frame, s."""
     robot_time = np.sqrt(self.scale) * self.start + np.arange(len(self.qpos)) / timing.OUTPUT_FPS
     return robot_time / np.sqrt(self.scale), robot_time
 
@@ -228,8 +229,8 @@ def write_retargeted(stream: rr.RecordingStream, names: list[str], solutions: li
     static=True,
   )
   for solution in solutions:
-    time, robot_time = solution.times()
-    indexes = timelines(time, robot_time)
+    _, robot_time = solution.times()
+    indexes = timelines(robot_time)
     send_root(stream, "/retargeted/root", indexes, solution.qpos[:, :3], solution.qpos[:, 3:7])
     send_scalars(stream, "/retargeted/joint_positions", indexes, solution.qpos[:, 7:], names)
 
@@ -254,18 +255,22 @@ def read_retargeted(recording: Recording) -> tuple[list[str], list[Solution]]:
 
 
 def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
-  """Return the rows of `spans/retargeted.parquet` of a segment: one per solved span, with its QA record."""
+  """Return the rows of `spans/retargeted.parquet` of a segment: one per solved span, with its QA record.
+
+  The bounds are robot time, as the `time` timeline of the robot layers. The human time of each span is beside them.
+  """
   rows = []
   for index, solution in enumerate(solutions):
-    time, robot_time = solution.times()
+    human_time, robot_time = solution.times()
     info = solution.info
     rows.append(
       {
         "rerun_segment_id": segment,
         "rerun_span_id": f"{segment}/retargeted/{index}",
-        "time:start": float(time[0]),
-        "time:end": float(time[-1]),
-        "robot_time_start_s": float(robot_time[0]),
+        "time:start": float(robot_time[0]),
+        "time:end": float(robot_time[-1]),
+        "human_time_start_s": float(human_time[0]),
+        "human_time_end_s": float(human_time[-1]),
         "scale": solution.scale,
         "floor_m": solution.floor,
         "mode": info["mode"],
@@ -287,6 +292,7 @@ def retargeting_properties(solutions: list[Solution]) -> dict:
     "robot": "lite_pro",
     "mode": solutions[0].info["mode"],
     "scale": solutions[0].scale,
+    "time_scale": float(np.sqrt(solutions[0].scale)),
     "spans": len(solutions),
     "robot_duration_s": float(sum(len(s.qpos) - 1 for s in solutions)) / timing.OUTPUT_FPS,
     "omniroto_version": version["version"],

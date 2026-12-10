@@ -1,7 +1,7 @@
 """The System 0 layer: the retargeted motion at 50 Hz on the robot clock, its fields, and the SuperMimic filter.
 
-Each kept span resamples from the 30 Hz robot frames to `step / 50` s of `robot_time`, where `step` counts 50 Hz steps
-from `robot_time = 0`. Root and joint positions interpolate linearly and the root rotation by slerp. A gap in `step`
+Each kept span resamples from the 30 Hz robot frames to `time = step / 50` s of robot time, where `step` counts 50 Hz
+steps from robot time 0. Root and joint positions interpolate linearly and the root rotation by slerp. A gap in `step`
 separates two spans.
 
 The fields follow `Fluctlight/docs/s0-spec.md`:
@@ -92,8 +92,7 @@ class Span:
   """The System 0 fields of one kept span at 50 Hz. Rotations are wxyz, positions and velocities world.
 
   Attributes:
-    step: (T,) 50 Hz step index; `robot_time = step / 50`.
-    time: (T,) source time, s.
+    step: (T,) 50 Hz step index; the robot time is `step / 50`.
     qpos: (T, nq) root position, root rotation, hinges.
     root_velocity: (T, 6) linear, then angular velocity of the root.
     joint_velocity: (T, J).
@@ -106,7 +105,6 @@ class Span:
   """
 
   step: np.ndarray
-  time: np.ndarray
   qpos: np.ndarray
   root_velocity: np.ndarray
   joint_velocity: np.ndarray
@@ -170,9 +168,9 @@ class Kinematics:
     return key_pos, np.where(key_quat[..., :1] < 0.0, -key_quat, key_quat), soles, lowest
 
 
-def resample(solution: Solution) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-  """Return the 50 Hz steps inside a span, their source times, and the qpos there."""
-  time, robot_time = solution.times()
+def resample(solution: Solution) -> tuple[np.ndarray, np.ndarray]:
+  """Return the 50 Hz steps inside a span, and the qpos there."""
+  _, robot_time = solution.times()
   step = np.arange(np.ceil(robot_time[0] * FPS - 1e-6), np.floor(robot_time[-1] * FPS + 1e-6) + 1).astype(np.int64)
   at = np.clip(step / FPS, robot_time[0], robot_time[-1])
   qpos = np.empty((len(step), solution.qpos.shape[1]))
@@ -180,7 +178,7 @@ def resample(solution: Solution) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     qpos[:, column] = np.interp(at, robot_time, solution.qpos[:, column])
   rotation = Slerp(robot_time, Rotation.from_quat(solution.qpos[:, [4, 5, 6, 3]]))(at).as_quat()
   qpos[:, 3:7] = rotation[:, [3, 0, 1, 2]]
-  return step, at / np.sqrt(solution.scale), qpos
+  return step, qpos
 
 
 def angular_velocity(quat: np.ndarray, fps: float) -> np.ndarray:
@@ -204,7 +202,7 @@ def window_mean(values: np.ndarray, half: int) -> np.ndarray:
 
 
 def span_fields(solution: Solution, kinematics: Kinematics) -> Span:
-  step, time, qpos = resample(solution)
+  step, qpos = resample(solution)
   linear = np.gradient(qpos[:, :3], 1.0 / FPS, axis=0)
   angular = angular_velocity(qpos[:, 3:7], FPS)
   joint_velocity = np.gradient(qpos[:, 7:], 1.0 / FPS, axis=0)
@@ -239,7 +237,6 @@ def span_fields(solution: Solution, kinematics: Kinematics) -> Span:
   )
   return Span(
     step,
-    time,
     qpos,
     np.concatenate([linear, angular], axis=1),
     joint_velocity,
@@ -309,7 +306,7 @@ def write_s0(stream: rr.RecordingStream, joint_names: list[str], spans: list[Spa
     return np.concatenate([getattr(span, name) for span in spans])
 
   step, qpos = joined("step"), joined("qpos")
-  indexes = timelines(joined("time"), step / FPS, step)
+  indexes = timelines(step / FPS, step)
   send_root(stream, "/s0/root", indexes, qpos[:, :3], qpos[:, 3:7])
   send_scalars(stream, "/s0/root_velocity", indexes, joined("root_velocity"), ["vx", "vy", "vz", "wx", "wy", "wz"])
   send_scalars(stream, "/s0/joint_positions", indexes, qpos[:, 7:], joint_names)

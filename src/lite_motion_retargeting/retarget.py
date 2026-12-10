@@ -47,7 +47,7 @@ ROBOT = REPOSITORY / "assets" / "lite_pro"
 # so it stays out of git.
 SOMA_RIG = REPOSITORY / ".cache" / "soma_rig.npz"
 # Sources whose segments solve with the object terms of OmniRoto, with or without objects in a span.
-OMNI_SOURCES = ("robomocap", "omomo")
+OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
 
 
 @dataclass

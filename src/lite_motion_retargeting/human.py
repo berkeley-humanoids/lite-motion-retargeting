@@ -17,7 +17,7 @@ class Human:
   """The bodies of one take at the source rate.
 
   Attributes:
-    skeleton: The skeleton family, which names the joints: `lafan1`, `soma`, `nokov` or `smplx`.
+    skeleton: The skeleton family, which names the joints: `lafan1`, `soma`, `nokov`, `smplx` or `hiphi`.
     names: (J,) body names.
     parents: (J,) index of the parent of each body, -1 for the root.
     rest_pos: (J, 3) T-pose positions, m.
@@ -241,6 +241,28 @@ BODY19: dict[str, dict[str, str]] = {
     "right_toe": "RightToeBase",
     "waist": "Spine",
     "chest": "Spine3",
+    "neck": "Neck",
+    "head": "Head",
+    "left_shoulder": "LeftArm",
+    "left_elbow": "LeftForeArm",
+    "left_hand": "LeftHand",
+    "right_shoulder": "RightArm",
+    "right_elbow": "RightForeArm",
+    "right_hand": "RightHand",
+  },
+  # The HiPHI clavicles hang from Spine4, and Neck1 turns with the neck.
+  "hiphi": {
+    "pelvis": "Hips",
+    "left_hip": "LeftUpLeg",
+    "left_knee": "LeftLeg",
+    "left_foot": "LeftFoot",
+    "left_toe": "LeftToeBase",
+    "right_hip": "RightUpLeg",
+    "right_knee": "RightLeg",
+    "right_foot": "RightFoot",
+    "right_toe": "RightToeBase",
+    "waist": "Spine",
+    "chest": "Spine4",
     "neck": "Neck",
     "head": "Head",
     "left_shoulder": "LeftArm",

@@ -40,7 +40,8 @@ rotation (world rotation times the inverse rest rotation) is the identity in the
 ## Properties
 
 - `motion` (every layer): source, skeleton, source rate, frames, duration, split, filled time, jumps per minute,
-  objects, `mirror`, `keyword_ok`, and source facts such as the SEED category or the RoboMoCap primitive.
+  objects, `mirror`, `keyword_ok`, and source facts such as the SEED category, the RoboMoCap primitive, or the HiPHI
+  frame, lexical unit and anonymous performer ID.
 - `retargeting` (robot layers): robot, mode (`roto` or `omniroto`), scale, time scale, span count, robot duration,
   omniroto version and commit. s0 adds the SuperMimic measurements and `drop_reason`: the first check that fails (`keyword`,
   `elevated_support`, `ground_penetration`, `floating_feet`), or empty.
@@ -64,4 +65,5 @@ its scale, floor, mode, solver facts and omniroto QA record (JSON).
 ## Splits
 
 A source split is kept (RoboMoCap, OMOMO). Otherwise a fixed hash of the group key gives 90% train, 5% val and 5% test.
-Takes of one group (a SEED take, its mirror and its cuts) get one split.
+Takes of one group (a SEED take, its mirror and its cuts) get one split. The HiPHI group is the performer, so a test
+performer has no motion in training.

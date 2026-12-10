@@ -1,7 +1,7 @@
 """Build the layers of a dataset: `uv run build --dataset <source> --out <dir>`.
 
-The source layers (base, human) read the source files. The robot layers (retargeted, s0, viz) read only the human
-layer, and the retargeted layer when it is not rebuilt. Each segment runs in a worker process: one bad take among
+The source layers (base, human) read the source files. The robot layers (lite, s0, viz) read only the human
+layer, and the lite layer when it is not rebuilt. Each segment runs in a worker process: one bad take among
 thousands must not stop the rest, so the build lists every failure in `failed.txt` and goes on.
 """
 
@@ -23,11 +23,11 @@ from ..recording import open_recording, read_recording, recording_path
 from ..retarget import (
   joint_names,
   load_robot,
-  read_retargeted,
+  read_lite,
   retargeting_properties,
   solve_span,
   span_rows,
-  write_retargeted,
+  write_lite,
 )
 from ..s0 import Kinematics, drop_reason, feasibility, span_fields, write_s0
 from ..sources import SOURCES
@@ -35,7 +35,7 @@ from ..spans import human_spans, kept_spans, read_spans, write_spans
 from ..viz import dataset_meshes, robot_tree, write_assets, write_blueprint, write_viz
 
 SOURCE_LAYERS = ("base", "human")
-ROBOT_LAYERS = ("retargeted", "s0", "viz")
+ROBOT_LAYERS = ("lite", "s0", "viz")
 # A Rerun RecordingStream leaves threads behind, so a worker process ends after this many segments.
 WORKER_SEGMENTS = 32
 
@@ -98,20 +98,19 @@ def robot_state():
 
 
 def robot_layers(job: Job) -> list[dict]:
-  """Write the robot layers of a segment from its human layer, and return its retargeted span rows."""
+  """Write the robot layers of a segment from its human layer, and return its lite span rows."""
   robot, names, kinematics, tree = robot_state()
   recording = read_recording(recording_path(job.out, "human", job.segment))
   human, objects = read_human(recording)
   motion = recording.properties["motion"]
-  if "retargeted" in job.layers:
+  if "lite" in job.layers:
     meshes = dataset_meshes(job.out)
     solutions = [solve_span(human, objects, start, end, job.dataset, robot, meshes) for start, end in job.kept]
     properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
-    with open_recording(job.out, "retargeted", job.segment, properties) as stream:
-      write_retargeted(stream, names, solutions)
+    with open_recording(job.out, "lite", job.segment, properties) as stream:
+      write_lite(stream, names, solutions)
   else:
-    retargeted = read_retargeted(read_recording(recording_path(job.out, "retargeted", job.segment)))
-    solutions = retargeted[1]
+    _, solutions = read_lite(read_recording(recording_path(job.out, "lite", job.segment)))
     properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
   spans = [span_fields(solution, kinematics) for solution in solutions]
   if "s0" in job.layers:
@@ -183,8 +182,8 @@ def build(options: Build) -> None:
     names = names[: options.limit] if options.limit else names
     jobs = [Job(options.dataset, name, None, None, out, options.layers, kept[name]) for name in names]
     rows = run_all(jobs, options.workers, "robot layers", out)
-    if "retargeted" in options.layers:
-      merge_spans(out / "spans" / "retargeted.parquet", rows, set(names))
+    if "lite" in options.layers:
+      merge_spans(out / "spans" / "lite.parquet", rows, set(names))
     write_blueprint(out)
   summary = {
     "dataset": options.dataset,

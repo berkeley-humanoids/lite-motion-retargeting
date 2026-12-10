@@ -17,7 +17,7 @@ import rerun as rr
 import rerun.chunk as rc
 
 APPLICATION_ID = "lite-motion-dataset"
-LAYERS = ("base", "human", "retargeted", "s0", "viz")
+LAYERS = ("base", "human", "lite", "s0", "viz")
 TIMELINES = ("time", "step")
 
 

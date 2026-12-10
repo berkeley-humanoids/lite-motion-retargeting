@@ -7,9 +7,9 @@ of the segments.
 
 ```
 <dataset>/
-  base/<segment>.rrd        human/<segment>.rrd        retargeted/<segment>.rrd
+  base/<segment>.rrd        human/<segment>.rrd        lite/<segment>.rrd
   s0/<segment>.rrd          viz/<segment>.rrd
-  spans/human.parquet       spans/retargeted.parquet
+  spans/human.parquet       spans/lite.parquet
   assets/lite_pro.rrd       assets/objects.rrd         assets/objects/<type>.obj
   blueprint.rbl             failed.txt
 ```
@@ -19,7 +19,7 @@ of the segments.
 - World: z up, metres, right-handed, the floor at z = 0.
 - Recordings store quaternions as xyzw (Rerun). Python arrays in this repo are wxyz.
 - Timelines: `time` (duration, seconds) in every layer, on the clock of that layer: human time in base and human,
-  robot time in retargeted, s0 and viz. `step` (sequence, 50 Hz index, `time = step / 50`) in s0.
+  robot time in lite, s0 and viz. `step` (sequence, 50 Hz index, `time = step / 50`) in s0.
 - A robot of scale s plays a source at sqrt(s) of its speed (omniroto's time rule): `robot time = time_scale * human
   time` in a segment, with `time_scale = sqrt(s)` in the `retargeting` properties. For Lite Pro, s is about 0.80 on SEED
   and 0.75 to 1.05 on the other sources.
@@ -30,9 +30,11 @@ of the segments.
 | --- | --- | --- |
 | base | time (human) | `/base/info` (static facts of the source), `/base/channels` (one float32 component per channel, as published), `/base/text` (task text over time) |
 | human | time (human) | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
-| retargeted | time (robot) | `/retargeted/info` (joint names), `/retargeted/spans` (start, frames, floor, object names and solver facts of each span), `/retargeted/root`, `/retargeted/joint_positions` (30 Hz) |
+| lite | time (robot) | `/lite/info` (joint names), `/lite/spans` (start, frames, floor, object names and solver facts of each span), `/lite/root`, `/lite/joint_positions` (30 Hz) |
 | s0 | time (robot), step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
 | viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
+
+The layer that omniroto fills is named after its robot: `lite` holds the motion of the Berkeley Humanoid Lite Pro.
 
 The human layer keeps the T-pose of each body: facing +x, the left arm along +y, palms down. A rest-normalized
 rotation (world rotation times the inverse rest rotation) is the identity in the T-pose for every source.
@@ -58,7 +60,7 @@ rotation (world rotation times the inverse rest rotation) is the identity in the
 | `reset` | Outside the annotated trials (RoboMoCap). |
 | `object_lost` | The tracker lost an object for more than 0.5 s, and the hands do not explain its move. |
 
-The robot layers hold only the kept spans of 2 s or more, one omniroto solve per span. `spans/retargeted.parquet` has
+The robot layers hold only the kept spans of 2 s or more, one omniroto solve per span. `spans/lite.parquet` has
 one row per solved span: its bounds in robot time, its bounds in human time (`human_time_start_s`, `human_time_end_s`),
 its scale, floor, mode, solver facts and omniroto QA record (JSON).
 

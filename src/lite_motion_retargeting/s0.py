@@ -1,4 +1,4 @@
-"""The System 0 layer: the retargeted motion at 50 Hz on the robot clock, its fields, and the SuperMimic filter.
+"""The System 0 layer: the motion of the lite layer at 50 Hz on the robot clock, its fields, and the SuperMimic filter.
 
 Each kept span resamples from the 30 Hz robot frames to `time = step / 50` s of robot time, where `step` counts 50 Hz
 steps from robot time 0. Root and joint positions interpolate linearly and the root rotation by slerp. A gap in `step`

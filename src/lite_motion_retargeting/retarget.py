@@ -1,4 +1,4 @@
-"""The bridge from the human layer to omniroto, and the retargeted layer.
+"""The bridge from the human layer to omniroto, and the robot layer that it fills: `lite`, named after the robot.
 
 omniroto retargets a human to a robot by the surface of the SOMA body: it skins the SOMA template mesh with the
 human pose, takes target points and normals on it, and solves the whole trajectory for the robot pose that matches
@@ -214,11 +214,11 @@ def joint_names(robot: Robot) -> list[str]:
   return [model.joint(j).name for j in range(1, model.njnt)]
 
 
-def write_retargeted(stream: rr.RecordingStream, names: list[str], solutions: list[Solution]) -> None:
+def write_lite(stream: rr.RecordingStream, names: list[str], solutions: list[Solution]) -> None:
   """Write the robot motion of each kept span: the root, the joints, and the facts of each span."""
-  stream.log("/retargeted/info", rr.AnyValues(joint_names=names), static=True)
+  stream.log("/lite/info", rr.AnyValues(joint_names=names), static=True)
   stream.log(
-    "/retargeted/spans",
+    "/lite/spans",
     rr.AnyValues(
       start_s=[solution.start for solution in solutions],
       frames=[len(solution.qpos) for solution in solutions],
@@ -232,15 +232,15 @@ def write_retargeted(stream: rr.RecordingStream, names: list[str], solutions: li
   for solution in solutions:
     _, robot_time = solution.times()
     indexes = timelines(robot_time)
-    send_root(stream, "/retargeted/root", indexes, solution.qpos[:, :3], solution.qpos[:, 3:7])
-    send_scalars(stream, "/retargeted/joint_positions", indexes, solution.qpos[:, 7:], names)
+    send_root(stream, "/lite/root", indexes, solution.qpos[:, :3], solution.qpos[:, 3:7])
+    send_scalars(stream, "/lite/joint_positions", indexes, solution.qpos[:, 7:], names)
 
 
-def read_retargeted(recording: Recording) -> tuple[list[str], list[Solution]]:
-  """Return the joint names and the solutions of a retargeted-layer recording. A solution keeps float32 precision."""
-  names = recording.static["/retargeted/info"]["joint_names"]
-  spans = recording.static["/retargeted/spans"]
-  root, joints = recording.series["/retargeted/root"], recording.series["/retargeted/joint_positions"]
+def read_lite(recording: Recording) -> tuple[list[str], list[Solution]]:
+  """Return the joint names and the solutions of a lite-layer recording. A solution keeps float32 precision."""
+  names = recording.static["/lite/info"]["joint_names"]
+  spans = recording.static["/lite/spans"]
+  root, joints = recording.series["/lite/root"], recording.series["/lite/joint_positions"]
   scale = float(recording.properties["retargeting"]["scale"][0])
   solutions, first = [], 0
   for start, frames, floor, objects, info in zip(
@@ -256,7 +256,7 @@ def read_retargeted(recording: Recording) -> tuple[list[str], list[Solution]]:
 
 
 def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
-  """Return the rows of `spans/retargeted.parquet` of a segment: one per solved span, with its QA record.
+  """Return the rows of `spans/lite.parquet` of a segment: one per solved span, with its QA record.
 
   The bounds are robot time, as the `time` timeline of the robot layers. The human time of each span is beside them.
   """
@@ -267,7 +267,7 @@ def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
     rows.append(
       {
         "rerun_segment_id": segment,
-        "rerun_span_id": f"{segment}/retargeted/{index}",
+        "rerun_span_id": f"{segment}/lite/{index}",
         "time:start": float(robot_time[0]),
         "time:end": float(robot_time[-1]),
         "human_time_start_s": float(human_time[0]),

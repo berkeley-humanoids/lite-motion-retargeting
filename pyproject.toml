@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = "==3.14.*"
 dependencies = [
   # omniroto pins numpy, scipy and mujoco-core to exact versions, for solutions that repeat bit for bit.
-  "roto-motion @ git+https://github.com/T-K-233/omniroto@897dfd3ae6d09f4fa5ecdf112ce46e7085c879b9",
+  "roto-motion @ git+https://github.com/T-K-233/omniroto@b15fb49ce5ccb8d8220b0b611008dcba14e0afc3",
   "rerun-sdk[catalog]==0.44.0",
   "huggingface_hub>=1.0",
   # OMOMO ships its sequences as joblib pickles.

@@ -10,10 +10,15 @@ The bridge reads only the human layer, and feeds omniroto in one of two ways:
   reads them from a BVH file. Thus a SEED segment solves as omniroto solves the BVH file itself.
 - any other skeleton: the 19 bodies of `roto.omni.body19`, with rest-normalized rotations, and the objects.
 
-omniroto runs on its own clock. A source of scale s plays at sqrt(s) of its speed on the robot (`roto.datasets.timing`,
-the time rule of a pendulum), at 30 Hz. So a robot frame has a robot time, and the human time of the pose it copies:
-`robot time = time_scale * human time`, with `time_scale = sqrt(s)`, everywhere in a segment. The `time` timeline of
-each layer runs on the clock of that layer: human time in the base and human layers, robot time in the robot layers.
+A source of scale s plays at sqrt(s) of its speed on the robot (`roto.datasets.timing`, the time rule of a pendulum).
+So a robot frame has a robot time, and the human time of the pose it copies: `robot time = time_scale * human time`,
+with `time_scale = sqrt(s)`, everywhere in a segment. The `time` timeline of each layer runs on the clock of that layer:
+human time in the base and human layers, robot time in the robot layers.
+
+The robot frames sit on the 50 Hz steps of robot time, the clock of System 0: frame `step` is at robot time
+`step / 50` s, from robot time 0 of the segment. The bridge samples the human at the human time of each step,
+`step / (50 sqrt(s))`, with the splines of `human.sample`, and omniroto solves those frames at 50 Hz. Its weights and
+velocity bounds scale with the frame rate.
 
 The robot world is the human world scaled by s about the origin, with the floor that omniroto estimates for the span
 moved to z = 0: a human point p maps to `s * (p - [0, 0, floor])`.
@@ -32,13 +37,14 @@ import roto
 import roto.omni
 from roto import kin
 from roto.datasets import soma as soma_reader
-from roto.datasets import timing
 from roto.omni import body19
 from roto.retarget.clip import Clip, clip_robot, versions
 from roto.retarget.problem import Robot, Source
 from roto.retarget.qa import clip_qa
+from scipy.interpolate import CubicSpline
+from scipy.spatial.transform import Rotation, RotationSpline
 
-from .human import BODY19, Human, Objects, matrices
+from .human import BODY19, Human, Objects, matrices, sample
 from .recording import Recording, send_root, send_scalars, timelines
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -52,14 +58,16 @@ OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
 # bodies up to 16 cm from the converged pose. On the HiPHI and OMOMO pilots, 100 gives the result of 300 on 9 of the
 # 10 spans that stop at 30.
 OMNI_MAX_ITER = 100
+# Hz. The rate of the robot frames: the step rate of System 0.
+FPS = 50
 
 
 @dataclass
 class Solution:
-  """The robot motion of one kept span, at 30 Hz on the robot clock.
+  """The robot motion of one kept span, on the 50 Hz steps of the robot clock.
 
   Attributes:
-    start: Source time of the first robot frame, s.
+    start: Human time of the first robot frame, s.
     scale: Robot size over human size.
     floor: Height of the floor that omniroto estimates for the span, in the human world, m.
     qpos: (T, nq) root position, root rotation (wxyz), hinges in model order.
@@ -74,9 +82,13 @@ class Solution:
   objects: list[str]
   info: dict
 
+  def steps(self) -> np.ndarray:
+    """Return the 50 Hz step of each frame."""
+    return round(np.sqrt(self.scale) * self.start * FPS) + np.arange(len(self.qpos))
+
   def times(self) -> tuple[np.ndarray, np.ndarray]:
     """Return the human time and the robot time of each frame, s."""
-    robot_time = np.sqrt(self.scale) * self.start + np.arange(len(self.qpos)) / timing.OUTPUT_FPS
+    robot_time = self.steps() / FPS
     return robot_time / np.sqrt(self.scale), robot_time
 
 
@@ -91,32 +103,37 @@ def omniroto_version() -> dict:
   return {"version": distribution.version, "commit": url.get("vcs_info", {}).get("commit_id", "")}
 
 
-def soma_clip(human: Human, lo: int, hi: int, robot: Robot) -> Clip:
-  """Return the omniroto clip of frames [lo, hi) of a SOMA human, as `roto.datasets.soma.load_clip` reads a BVH file.
+def robot_steps(start: float, end: float, scale: float) -> np.ndarray:
+  """Return the 50 Hz steps whose human time is in [start, end] s, for a robot of scale `scale`."""
+  root = np.sqrt(scale)
+  return np.arange(np.ceil(root * start * FPS - 1e-9), np.floor(root * end * FPS + 1e-9) + 1).astype(np.int64)
+
+
+def soma_clip(names: list[str], rotation: np.ndarray, pos: np.ndarray, robot: Robot) -> Clip:
+  """Return the omniroto clip of a SOMA human at the robot frames, as `roto.datasets.soma.load_clip` reads a BVH file.
+
+  Args:
+    names: The body names of the human.
+    rotation: (F, J, 3, 3) world rotations of the bodies at the robot frames.
+    pos: (F, J, 3) world positions.
 
   The local rotation of a joint is the inverse world rotation of its parent times its own. omniroto keeps the Root
   joint and the fingers at their rest rotation, and puts the Hips at its position channels, in the frame of the Root.
   """
   soma = soma_reader.bound_rig(robot, SOMA_RIG)
   public = soma["public_joint_names"].tolist()
-  order = [human.names.index(name) for name in public]
-  rotation = matrices(human.quat[lo:hi, order])
-  local = np.swapaxes(rotation[:, soma["public_parent_ids"][1:]], -1, -2) @ rotation[:, 1:]
-  local = np.concatenate([np.broadcast_to(np.eye(3), (hi - lo, 1, 3, 3)), local], axis=1)
-  local[:, soma["finger_mask"].astype(bool)] = np.eye(3)
-  hips, root = soma["hips_index"], 0
-  offset = human.pos[lo:hi, order[hips]] - human.pos[lo:hi, order[root]]
-  hips_pos = np.einsum("tji,tj->ti", rotation[:, root], offset)
-
+  order = [names.index(name) for name in public]
   scale = float(soma["smpl_scale"])
-  tau = timing.source_frames(hi - lo, human.fps, scale)
   feet = [public.index(name) for name in ("LeftToeBase", "RightToeBase", "LeftFoot", "RightFoot")]
   targets, normals, foot_points = [], [], []
-  for chunk in range(0, len(tau), soma_reader.CHUNK):
-    t = tau[chunk : chunk + soma_reader.CHUNK]
-    first, last = int(t[0]), int(np.ceil(t[-1]))
-    rot, pos = timing.resample(local[first : last + 1], hips_pos[first : last + 1], t - first)
-    transforms = soma_reader.forward_kinematics(rot, pos, soma)
+  for chunk in range(0, len(pos), soma_reader.CHUNK):
+    world = rotation[chunk : chunk + soma_reader.CHUNK, order]
+    local = np.swapaxes(world[:, soma["public_parent_ids"][1:]], -1, -2) @ world[:, 1:]
+    local = np.concatenate([np.broadcast_to(np.eye(3), (len(world), 1, 3, 3)), local], axis=1)
+    local[:, soma["finger_mask"].astype(bool)] = np.eye(3)
+    hips, root = order[soma["hips_index"]], order[0]
+    offset = pos[chunk : chunk + soma_reader.CHUNK, hips] - pos[chunk : chunk + soma_reader.CHUNK, root]
+    transforms = soma_reader.forward_kinematics(local, np.einsum("tji,tj->ti", world[:, 0], offset), soma)
     vertices = soma_reader.to_retarget_frame(soma_reader.skin(soma_reader.skinning_rig(transforms, soma), soma), soma)
     targets.append(soma_reader.slot_points(vertices, soma))
     normals.append(soma_reader.slot_normals(vertices, soma))
@@ -125,49 +142,68 @@ def soma_clip(human: Human, lo: int, hi: int, robot: Robot) -> Clip:
   floor = soma_reader.estimate_floor(targets / scale, robot.slots["body_names"], robot.slots["foot_body_names"])
   down = np.array([0.0, 0.0, scale * floor["z0"]])
   source = Source(
-    fps=timing.OUTPUT_FPS,
+    fps=float(FPS),
     targets=targets - down,
     normal_targets=np.concatenate(normals),
     toe=foot_points[:, :2] - down,
     heel=foot_points[:, 2:] - down,
   )
-  return Clip(
-    source=source, name=f"{lo}_{hi}", info=dict(scale=scale, source_floor=floor), files={"soma_rig": SOMA_RIG}
-  )
+  return Clip(source=source, name="span", info=dict(scale=scale, source_floor=floor), files={"soma_rig": SOMA_RIG})
 
 
 def body19_clip(
-  human: Human, objects: Objects | None, lo: int, hi: int, robot: Robot, meshes: dict[str, Path]
+  human: Human,
+  objects: Objects | None,
+  lo: int,
+  hi: int,
+  frames: np.ndarray,
+  joints: list[int],
+  scale: float,
+  robot: Robot,
+  meshes: dict[str, Path],
 ) -> roto.omni.ObjectClip:
-  """Return the omniroto clip of frames [lo, hi) of a human by its 19 bodies, with the objects that have a mesh.
+  """Return the omniroto clip of a human by its 19 bodies at the fractional source frames `frames`, with the objects.
 
-  An object goes into the clip if it has a pose in every frame of the span, filled or tracked.
+  The clip file holds the samples at FPS sqrt(s) frames per second, so body19 reads each sample as one robot frame at
+  FPS. An object goes into the clip if it has a mesh and a pose in every frame of [lo, hi). Its pose takes the splines
+  of a root body: a cubic spline of its position and a rotation spline.
   """
-  bodies = [BODY19[human.skeleton][body] for body in body19.BODIES]
-  index = [human.names.index(name) for name in bodies]
+  rotation, pos = sample(human, lo, hi, frames, joints)
+  # body19 takes rest-normalized rotations: the identity in the T-pose.
+  rest = matrices(human.rest_quat[joints])
+  quat = Rotation.from_matrix((rotation @ np.swapaxes(rest, -1, -2)).reshape(-1, 3, 3)).as_quat()[:, [3, 0, 1, 2]]
   arrays = {
     "bodies": np.asarray(body19.BODIES),
-    "fps": np.float64(human.fps),
-    "pos": human.pos[lo:hi, index],
-    "quat": human.rest_normalized(bodies)[lo:hi],
-    "rest": human.rest_pos[index],
+    "fps": np.float64(FPS * np.sqrt(scale)),
+    "pos": pos,
+    "quat": quat.reshape(len(frames), len(joints), 4),
+    "rest": human.rest_pos[joints].astype(np.float64),
   }
   if objects is not None:
-    count = len(objects.names)
-    scale = np.ones(count) if objects.scale is None else objects.scale
+    known, count = np.arange(lo, hi), len(objects.names)
+    keep = ~np.isnan(objects.quat[:, lo:hi]).any(axis=(1, 2)) & np.isin(objects.types, list(meshes))
+    obj_pos, obj_quat = np.zeros((count, len(frames), 3)), np.tile([1.0, 0.0, 0.0, 0.0], (count, len(frames), 1))
+    for index in np.flatnonzero(keep):
+      obj_pos[index] = CubicSpline(known, objects.pos[index, lo:hi].astype(np.float64))(frames)
+      spline = RotationSpline(known, Rotation.from_quat(objects.quat[index, lo:hi][:, [1, 2, 3, 0]].astype(np.float64)))
+      obj_quat[index] = spline(frames).as_quat()[:, [3, 0, 1, 2]]
+    size = np.ones(count) if objects.scale is None else objects.scale
     arrays |= {
       "obj_names": np.asarray(objects.names),
       "obj_types": np.asarray(objects.types),
-      "obj_pos": np.nan_to_num(objects.pos[:, lo:hi]),
-      "obj_quat": np.nan_to_num(objects.quat[:, lo:hi]),
-      "obj_valid": ~np.isnan(objects.quat[:, lo:hi, 0]),
-      "obj_scale": np.broadcast_to(scale[:, None], (count, hi - lo)),
+      "obj_pos": obj_pos,
+      "obj_quat": obj_quat,
+      "obj_valid": np.repeat(keep[:, None], len(frames), axis=1),
+      "obj_scale": np.broadcast_to(size[:, None], (count, len(frames))),
     }
-  # body19 reads a file: write the span to a temporary one.
+  # body19 reads a file: write the samples to a temporary one.
   with tempfile.TemporaryDirectory() as folder:
     path = Path(folder) / "span.npz"
     np.savez(path, **arrays)
-    return body19.load_clip(path, robot, SOMA_RIG, meshes=meshes)
+    clip = body19.load_clip(path, robot, SOMA_RIG, meshes=meshes, out_fps=FPS)
+  if len(clip.source.targets) != len(frames):
+    raise RuntimeError(f"body19 gave {len(clip.source.targets)} frames for {len(frames)} samples")
+  return clip
 
 
 def solve_span(
@@ -178,10 +214,18 @@ def solve_span(
   lo, hi = round(start * human.fps), round(end * human.fps) + 1
   omni = source in OMNI_SOURCES
   if human.skeleton == "soma":
-    clip = soma_clip(human, lo, hi, robot)
+    joints = list(range(len(human.names)))
+    scale = float(soma_reader.bound_rig(robot, SOMA_RIG)["smpl_scale"])
   else:
-    clip = body19_clip(human, objects, lo, hi, robot, meshes)
-    clip = clip if omni else body19.without_objects(clip)
+    joints = [human.names.index(BODY19[human.skeleton][body]) for body in body19.BODIES]
+    soma = soma_reader.bound_rig(robot, SOMA_RIG)
+    scale = float(soma["smpl_scale"]) / body19.rest_skin(soma, human.rest_pos[joints].astype(np.float64))[2]
+  step = robot_steps(lo / human.fps, (hi - 1) / human.fps, scale)
+  frames = np.clip(step / (FPS * np.sqrt(scale)) * human.fps, lo, hi - 1)
+  if human.skeleton == "soma":
+    clip = soma_clip(human.names, *sample(human, lo, hi, frames, joints), robot)
+  else:
+    clip = body19_clip(human, objects if omni else None, lo, hi, frames, joints, scale, robot, meshes)
   problem = roto.build_problem(clip, robot)
   qpos, info = (
     roto.omni.solve(problem, roto.omni.OmniConfig(max_iter=OMNI_MAX_ITER))
@@ -207,8 +251,8 @@ def solve_span(
   # body19 names an object `<index>_<name>`.
   names = [scene_object.name.split("_", 1)[1] for scene_object in getattr(clip, "objects", ())]
   return Solution(
-    start=lo / human.fps,
-    scale=float(clip.info["scale"]),
+    start=step[0] / (FPS * np.sqrt(scale)),
+    scale=scale,
     floor=float(clip.info["source_floor"]["z0"]),
     qpos=qpos,
     objects=names,
@@ -303,7 +347,7 @@ def retargeting_properties(solutions: list[Solution]) -> dict:
     "scale": solutions[0].scale,
     "time_scale": float(np.sqrt(solutions[0].scale)),
     "spans": len(solutions),
-    "robot_duration_s": float(sum(len(s.qpos) - 1 for s in solutions)) / timing.OUTPUT_FPS,
+    "robot_duration_s": float(sum(len(s.qpos) - 1 for s in solutions)) / FPS,
     "omniroto_version": version["version"],
     "omniroto_commit": version["commit"],
   }

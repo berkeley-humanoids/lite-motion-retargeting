@@ -23,6 +23,13 @@ of the segments.
 - A robot of scale s plays a source at sqrt(s) of its speed (omniroto's time rule): `robot time = time_scale * human
   time` in a segment, with `time_scale = sqrt(s)` in the `retargeting` properties. For Lite Pro, s is about 0.80 on SEED
   and 0.75 to 1.05 on the other sources.
+- The robot frames sit on the 50 Hz steps of robot time, in lite and s0 alike: frame `step` is at robot time `step / 50`
+  and at human time `step / (50 sqrt(s))`. The bridge samples the human at those times, from the source rate, and
+  omniroto solves the frames at 50 Hz. The samples follow the skeleton: a rotation spline of each local rotation, a
+  cubic spline of each root position, and the offset of each joint in the frame of its parent linearly, then forward
+  kinematics. An object takes a cubic spline of its position and a rotation spline. So bone lengths hold, and a 30 Hz
+  source (LAFAN1, OMOMO) has no velocity kink at its frames. On 30 Hz copies of 90 and 120 Hz pilots, this halves the
+  body position error of slerp and linear positions (99th percentile 0.4 to 1.3 mm against 1.2 to 2.7 mm).
 
 ## Layers
 
@@ -30,7 +37,7 @@ of the segments.
 | --- | --- | --- |
 | base | time (human) | `/base/info` (static facts of the source), `/base/channels` (one float32 component per channel, as published), `/base/text` (task text over time) |
 | human | time (human) | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
-| lite | time (robot) | `/lite/info` (joint names), `/lite/spans` (start, frames, floor, object names and solver facts of each span), `/lite/root`, `/lite/joint_positions` (30 Hz) |
+| lite | time (robot) | `/lite/info` (joint names), `/lite/spans` (start, frames, floor, object names and solver facts of each span), `/lite/root`, `/lite/joint_positions` (50 Hz) |
 | s0 | time (robot), step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
 | viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
 

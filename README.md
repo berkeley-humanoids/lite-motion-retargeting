@@ -13,7 +13,9 @@ The `lite` layer is named after its robot, the Berkeley Humanoid Lite Pro.
 
 The `human` layer holds each take in one world for all sources: z up, metres, the floor at z = 0, every joint of the
 source skeleton. The robot layers read only the `human` layer. The `time` timeline of each layer runs on its own clock:
-human time in `base` and `human`, robot time (`sqrt(scale) * human time`) in the robot layers.
+human time in `base` and `human`, robot time (`sqrt(scale) * human time`) in the robot layers. The robot layers hold
+one frame per 50 Hz step of robot time: the bridge samples the human there, with splines on the skeleton, and omniroto
+solves at 50 Hz.
 
 ## Sources
 

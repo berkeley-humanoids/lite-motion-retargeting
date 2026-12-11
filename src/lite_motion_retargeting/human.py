@@ -9,7 +9,8 @@ times the inverse of its rest rotation, is the identity in the T-pose for every 
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.spatial.transform import Rotation, Slerp
+from scipy.interpolate import CubicSpline
+from scipy.spatial.transform import Rotation, RotationSpline, Slerp
 
 
 @dataclass
@@ -145,6 +146,53 @@ def quat_multiply(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     ],
     axis=-1,
   )
+
+
+def sample(human: Human, lo: int, hi: int, frames: np.ndarray, joints: list[int]) -> tuple[np.ndarray, np.ndarray]:
+  """Return the (F, B, 3, 3) world rotations and (F, B, 3) positions of `joints` at fractional source frames.
+
+  The interpolation follows the skeleton. Each local rotation takes a rotation spline (continuous angular velocity and
+  acceleration), each root position a cubic spline, and the offset of each joint in the frame of its parent moves
+  linearly. Forward kinematics then gives the world poses. Bone lengths hold between frames, and velocities stay
+  continuous at the source frames, so a 30 Hz source on the 50 Hz robot clock has no kink at each source frame. Only
+  the frames [lo, hi) enter the splines, and only `joints` and their ancestors are computed.
+
+  Args:
+    frames: (F,) fractional source frames in [lo, hi - 1].
+    joints: Indexes of the bodies to return.
+  """
+  chain = set()
+  for joint in joints:
+    while joint >= 0 and joint not in chain:
+      chain.add(joint)
+      joint = int(human.parents[joint])
+  chain = sorted(chain)
+  parents = [chain.index(human.parents[joint]) if human.parents[joint] >= 0 else -1 for joint in chain]
+  if any(parent >= child for child, parent in enumerate(parents)):
+    raise ValueError("a parent comes after its child in the skeleton")
+  rotation = matrices(human.quat[lo:hi, chain])
+  pos = human.pos[lo:hi, chain].astype(np.float64)
+  known = np.arange(lo, hi)
+  below = np.minimum(np.floor(frames).astype(int), hi - 2) - lo
+  weight = (frames - lo - below)[:, None]
+  world = np.empty((len(frames), len(chain), 3, 3))
+  out = np.empty((len(frames), len(chain), 3))
+  for child, parent in enumerate(parents):
+    if parent < 0:
+      local = rotation[:, child]
+      out[:, child] = CubicSpline(known, pos[:, child])(frames)
+    else:
+      local = np.swapaxes(rotation[:, parent], -1, -2) @ rotation[:, child]
+      offset = np.einsum("tji,tj->ti", rotation[:, parent], pos[:, child] - pos[:, parent])
+      offset = offset[below] * (1.0 - weight) + offset[below + 1] * weight
+    turn = RotationSpline(known, Rotation.from_matrix(local))(frames).as_matrix()
+    if parent < 0:
+      world[:, child] = turn
+    else:
+      world[:, child] = world[:, parent] @ turn
+      out[:, child] = out[:, parent] + np.einsum("tij,tj->ti", world[:, parent], offset)
+  pick = [chain.index(joint) for joint in joints]
+  return world[:, pick], out[:, pick]
 
 
 def runs(mask: np.ndarray) -> list[tuple[int, int]]:

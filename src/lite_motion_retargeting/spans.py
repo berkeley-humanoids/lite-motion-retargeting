@@ -13,7 +13,7 @@ spans. The robot layers hold only kept spans of MIN_KEPT or more. The dropped sp
 - reset: between two annotated trials (RoboMoCap).
 - object_lost: for more than SHORT_GAP, the tracker lost an object and the hands do not explain its move.
 
-`spans/lite.parquet` holds one row per span that omniroto solved, with its solver facts and QA record.
+`spans/lite_pro.parquet` holds one row per span that omniroto solved, with its solver facts and QA record.
 
 Before the spans, `fill_jumps` removes the jumps of the source from the human layer.
 """

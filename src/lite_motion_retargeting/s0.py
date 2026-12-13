@@ -1,7 +1,8 @@
-"""The System 0 layer: the motion of the lite layer at 50 Hz on the robot clock, its fields, and the SuperMimic filter.
+"""The System 0 layer: the motion of the lite_pro layer at 50 Hz on the robot clock, its fields, and the SuperMimic
+filter.
 
-The lite layer already holds one frame per 50 Hz step, at `time = step / 50` s of robot time, where `step` counts 50 Hz
-steps from robot time 0. So s0 copies its qpos and adds the fields. A gap in `step` separates two spans.
+The lite_pro layer already holds one frame per 50 Hz step, at `time = step / 50` s of robot time, where `step` counts
+50 Hz steps from robot time 0. So s0 copies its qpos and adds the fields. A gap in `step` separates two spans.
 
 The fields follow `Fluctlight/docs/s0-spec.md`:
 

@@ -1,4 +1,4 @@
-"""The bridge from the human layer to omniroto, and the robot layer that it fills: `lite`, named after the robot.
+"""The bridge from the human layer to omniroto, and the robot layer that it fills: `lite_pro`, named after the robot.
 
 omniroto retargets a human to a robot by the surface of the SOMA body: it skins the SOMA template mesh with the
 human pose, takes target points and normals on it, and solves the whole trajectory for the robot pose that matches
@@ -45,7 +45,7 @@ from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation, RotationSpline
 
 from .human import BODY19, Human, Objects, matrices, sample
-from .recording import Recording, send_root, send_scalars, timelines
+from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timelines
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 ROBOT = REPOSITORY / "assets" / "lite_pro"
@@ -266,11 +266,11 @@ def joint_names(robot: Robot) -> list[str]:
   return [model.joint(j).name for j in range(1, model.njnt)]
 
 
-def write_lite(stream: rr.RecordingStream, names: list[str], solutions: list[Solution]) -> None:
+def write_robot(stream: rr.RecordingStream, names: list[str], solutions: list[Solution]) -> None:
   """Write the robot motion of each kept span: the root, the joints, and the facts of each span."""
-  stream.log("/lite/info", rr.AnyValues(joint_names=names), static=True)
+  stream.log(f"/{ROBOT_LAYER}/info", rr.AnyValues(joint_names=names), static=True)
   stream.log(
-    "/lite/spans",
+    f"/{ROBOT_LAYER}/spans",
     rr.AnyValues(
       start_s=[solution.start for solution in solutions],
       frames=[len(solution.qpos) for solution in solutions],
@@ -284,15 +284,16 @@ def write_lite(stream: rr.RecordingStream, names: list[str], solutions: list[Sol
   for solution in solutions:
     _, robot_time = solution.times()
     indexes = timelines(robot_time)
-    send_root(stream, "/lite/root", indexes, solution.qpos[:, :3], solution.qpos[:, 3:7])
-    send_scalars(stream, "/lite/joint_positions", indexes, solution.qpos[:, 7:], names)
+    send_root(stream, f"/{ROBOT_LAYER}/root", indexes, solution.qpos[:, :3], solution.qpos[:, 3:7])
+    send_scalars(stream, f"/{ROBOT_LAYER}/joint_positions", indexes, solution.qpos[:, 7:], names)
 
 
-def read_lite(recording: Recording) -> tuple[list[str], list[Solution]]:
-  """Return the joint names and the solutions of a lite-layer recording. A solution keeps float32 precision."""
-  names = recording.static["/lite/info"]["joint_names"]
-  spans = recording.static["/lite/spans"]
-  root, joints = recording.series["/lite/root"], recording.series["/lite/joint_positions"]
+def read_robot(recording: Recording) -> tuple[list[str], list[Solution]]:
+  """Return the joint names and the solutions of a recording of the robot layer. A solution keeps float32 precision."""
+  names = recording.static[f"/{ROBOT_LAYER}/info"]["joint_names"]
+  spans = recording.static[f"/{ROBOT_LAYER}/spans"]
+  root = recording.series[f"/{ROBOT_LAYER}/root"]
+  joints = recording.series[f"/{ROBOT_LAYER}/joint_positions"]
   scale = float(recording.properties["retargeting"]["scale"][0])
   solutions, first = [], 0
   for start, frames, floor, objects, info in zip(
@@ -308,7 +309,7 @@ def read_lite(recording: Recording) -> tuple[list[str], list[Solution]]:
 
 
 def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
-  """Return the rows of `spans/lite.parquet` of a segment: one per solved span, with its QA record.
+  """Return the rows of `spans/lite_pro.parquet` of a segment: one per solved span, with its QA record.
 
   The bounds are robot time, as the `time` timeline of the robot layers. The human time of each span is beside them.
   """
@@ -319,7 +320,7 @@ def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
     rows.append(
       {
         "rerun_segment_id": segment,
-        "rerun_span_id": f"{segment}/lite/{index}",
+        "rerun_span_id": f"{segment}/{ROBOT_LAYER}/{index}",
         "time:start": float(robot_time[0]),
         "time:end": float(robot_time[-1]),
         "human_time_start_s": float(human_time[0]),

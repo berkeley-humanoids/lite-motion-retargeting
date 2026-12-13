@@ -6,10 +6,10 @@ dataset format (`docs/dataset.md`): one Rerun dataset per source, one segment pe
 layer.
 
 ```
-source files --read--> base, human --omniroto--> lite --> s0, viz
+source files --read--> base, human --omniroto--> lite_pro --> s0, viz
 ```
 
-The `lite` layer is named after its robot, the Berkeley Humanoid Lite Pro.
+The `lite_pro` layer is named after its robot, the Berkeley Humanoid Lite Pro.
 
 The `human` layer holds each take in one world for all sources: z up, metres, the floor at z = 0, every joint of the
 source skeleton. The robot layers read only the `human` layer. The `time` timeline of each layer runs on its own clock:
@@ -64,7 +64,7 @@ rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 | `src/lite_motion_retargeting/objects.py` | Repair of object poses from the hands |
 | `src/lite_motion_retargeting/spans.py` | Span tables: kept and dropped spans of the human layer |
 | `src/lite_motion_retargeting/layers.py` | Write the base and human layers, read the human layer |
-| `src/lite_motion_retargeting/retarget.py` | The omniroto bridge and the lite layer |
+| `src/lite_motion_retargeting/retarget.py` | The omniroto bridge and the lite_pro layer |
 | `src/lite_motion_retargeting/s0.py` | The s0 layer at 50 Hz, and the SuperMimic filter |
 | `src/lite_motion_retargeting/viz.py` | The viz layer, the dataset assets, and the blueprint |
 | `src/lite_motion_retargeting/recording.py` | Read and write Rerun recordings |

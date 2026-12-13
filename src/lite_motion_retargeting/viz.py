@@ -13,7 +13,7 @@ import rerun as rr
 import rerun.blueprint as rrb
 from rerun.mjcf import MjcfTree
 
-from .human import BODY19, Human, Objects, matrices
+from .human import BODY19, Human, Objects, body19_joints, matrices
 from .recording import APPLICATION_ID, timelines, xyzw
 from .retarget import ROBOT, Solution
 from .s0 import FPS, Span
@@ -135,7 +135,7 @@ def write_viz(
   points = scale * (human.pos[frames] - down[:, None])
   pairs = np.array([(parent, child) for child, parent in enumerate(human.parents) if parent >= 0])
   _send_sticks(stream, "/viz/human/skeleton", indexes, points, pairs, [255, 150, 40])
-  index = {body: human.names.index(joint) for body, joint in BODY19[human.skeleton].items()}
+  index = dict(zip(BODY19[human.skeleton], body19_joints(human, BODY19[human.skeleton])))
   pairs = np.array([(index[a], index[b]) for a, b in BODY19_STICKS])
   _send_sticks(stream, "/viz/human/body19", indexes, points, pairs, [40, 180, 255])
 

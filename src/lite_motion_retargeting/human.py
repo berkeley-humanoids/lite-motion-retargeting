@@ -6,6 +6,7 @@ T-pose: on the floor, facing +x, left arm along +y, palms down. A rest-normalize
 times the inverse of its rest rotation, is the identity in the T-pose for every source.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -343,3 +344,12 @@ BODY19: dict[str, dict[str, str]] = {
     "right_hand": "right_wrist",
   },
 }
+# The joint of a body when the skeleton lacks the joint of BODY19. Some HiPHI takes have a short spine, Spine and
+# Spine1, and their clavicles hang from Spine1.
+BODY19_FALLBACK: dict[str, dict[str, str]] = {"hiphi": {"chest": "Spine1"}}
+
+
+def body19_joints(human: Human, bodies: Iterable[str]) -> list[int]:
+  """Return the index of the joint of each body of omniroto's body19 reader in the skeleton of `human`."""
+  names, fallback = BODY19[human.skeleton], BODY19_FALLBACK.get(human.skeleton, {})
+  return [human.names.index(names[body] if names[body] in human.names else fallback[body]) for body in bodies]

@@ -44,7 +44,7 @@ from roto.retarget.qa import clip_qa
 from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation, RotationSpline
 
-from .human import BODY19, Human, Objects, matrices, sample
+from .human import Human, Objects, body19_joints, matrices, sample
 from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timelines
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -217,7 +217,7 @@ def solve_span(
     joints = list(range(len(human.names)))
     scale = float(soma_reader.bound_rig(robot, SOMA_RIG)["smpl_scale"])
   else:
-    joints = [human.names.index(BODY19[human.skeleton][body]) for body in body19.BODIES]
+    joints = body19_joints(human, body19.BODIES)
     soma = soma_reader.bound_rig(robot, SOMA_RIG)
     scale = float(soma["smpl_scale"]) / body19.rest_skin(soma, human.rest_pos[joints].astype(np.float64))[2]
   step = robot_steps(lo / human.fps, (hi - 1) / human.fps, scale)

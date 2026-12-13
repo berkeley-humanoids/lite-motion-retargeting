@@ -20,7 +20,7 @@ from dataclasses import replace
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from .human import BODY19, Human, Objects, matrices, runs, wxyz
+from .human import Human, Objects, body19_joints, matrices, runs, wxyz
 
 TRACKED, RESTING, PINNED, LOST = 0, 1, 2, 3
 
@@ -61,7 +61,7 @@ def hand_frames(human: Human) -> dict[int, tuple[np.ndarray, np.ndarray]]:
   A frame is a (T, 3) position and a (T, 3, 3) rotation. The frame of both hands does not use the hand rotations: its x
   axis points from the left hand to the right hand, and its z axis is the world z, made orthogonal to x.
   """
-  hands = [human.names.index(BODY19[human.skeleton][body]) for body in ("left_hand", "right_hand")]
+  hands = body19_joints(human, ("left_hand", "right_hand"))
   pos = human.pos[:, hands].astype(np.float64)
   rotation = matrices(human.quat[:, hands])
   x = pos[:, 1] - pos[:, 0]
@@ -134,7 +134,7 @@ def repair_objects(objects: Objects, human: Human) -> Objects:
   """
   frames = hand_frames(human)
   count, length = objects.valid.shape
-  hands = [human.names.index(BODY19[human.skeleton][body]) for body in ("left_hand", "right_hand")]
+  hands = body19_joints(human, ("left_hand", "right_hand"))
   hand_speed = np.r_[0.0, np.linalg.norm(np.diff(human.pos[:, hands], axis=0), axis=-1).max(axis=1) * human.fps]
   edge = int(EDGE * human.fps)
   out_pos = objects.pos.astype(np.float64)

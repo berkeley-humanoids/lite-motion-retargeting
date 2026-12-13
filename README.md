@@ -1,38 +1,82 @@
 # Lite Motion Retargeting
 
-Lite Motion Retargeting retargets human and Unitree G1 motion datasets to the Berkeley Lite Pro humanoid, and writes each clip as a layered [Rerun](https://rerun.io) motion.
+Lite Motion Retargeting (LMR) converts human motion datasets into Rerun datasets for the Berkeley Humanoid Lite Pro.
+[omniroto](https://github.com/T-K-233/omniroto) does the retargeting. The datasets follow the Fluctlight motion
+dataset format (`docs/dataset.md`): one Rerun dataset per source, one segment per take, one recording per segment and
+layer.
 
-Browse the motions in the [Lite Motions](https://huggingface.co/spaces/Berkeley-Humanoids/Lite-Motions) Space. The Kimodo motions are in [`Berkeley-Humanoids/Lite-Kimodo-Dataset`](https://huggingface.co/datasets/Berkeley-Humanoids/Lite-Kimodo-Dataset), and the LAFAN1 motions in the private [`Berkeley-Humanoids/Lite-LAFAN1-Dataset`](https://huggingface.co/datasets/Berkeley-Humanoids/Lite-LAFAN1-Dataset). The LAFAN1 motions show in the Space after you sign in with a Hugging Face account that can read that repo.
+```
+source files --read--> base, human --omniroto--> lite_pro --> s0, viz
+```
 
-## Use
+The `lite_pro` layer is named after its robot, the Berkeley Humanoid Lite Pro.
+
+The `human` layer holds each take in one world for all sources: z up, metres, the floor at z = 0, every joint of the
+source skeleton. The robot layers read only the `human` layer. The `time` timeline of each layer runs on its own clock:
+human time in `base` and `human`, robot time (`sqrt(scale) * human time`) in the robot layers. The robot layers hold
+one frame per 50 Hz step of robot time: the bridge samples the human there, with splines on the skeleton, and omniroto
+solves at 50 Hz.
+
+## Sources
+
+| Dataset | Takes | Skeleton | omniroto input | Mode | Terms |
+| --- | --- | --- | --- | --- | --- |
+| `lafan1` | 77 BVH, 30 Hz | LAFAN1, 22 joints | 19 bodies | roto | CC BY-NC-ND 4.0, Ubisoft La Forge |
+| `seed` | 142,220 BVH, 120 Hz | SOMA Uniform, 78 joints | SOMA rig | roto | BONES-SEED terms, no redistribution, credit Bones Studio |
+| `robomocap` | 4,746 sessions, 120 Hz | Nokov, 23 joints, objects | 19 bodies + objects | OmniRoto | CC BY 4.0, credit BitRobot |
+| `omomo` | 5,882 sequences, 30 Hz | SMPL-X, 24 joints, objects | 19 bodies + objects | OmniRoto | no stated terms: keep private |
+| `hiphi` | 17,626 BVH (mirrors left out), 90 Hz | Noitom, 55 joints, objects | 19 bodies + objects | OmniRoto | ModalityNet Open Research License: non-commercial, no redistribution, credit HiPHI, Noitom Robotics |
+
+RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
+recovery. Each source module (`src/lite_motion_retargeting/sources/`) tells how its reader works.
+
+## Setup
+
+Python 3.14 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
-uv run download --source lafan1bvh
-uv run retarget --source lafan1bvh --workers -1
-uv run build-site
-uv run serve                  # then open http://localhost:8000
 ```
 
-| Command | What it does |
-|---|---|
-| `uv run download` | Downloads a source into `.cache/<source>/`. |
-| `uv run retarget` | Retargets the clips of a source by IK into the store, `dataset/`. |
-| `uv run --extra reactor reactor train`, `export` | Retargets the motions of a store again in physics, with ReActor. |
-| `uv run compare` | Measures the IK, UMR and ReActor on the same frames. |
-| `uv run build-site`, `serve` | Builds and serves the motion browser, `site/`. |
-| `uv run publish` | Uploads the Hub datasets and the Space. |
+The retargeting needs omniroto's SOMA rig at `.cache/soma_rig.npz`. It holds the BONES-SEED SOMA shapes, so it is not
+in git. Build it with `roto prepare --bones-seed <seed folder> --soma-rig .cache/soma_rig.npz` from an omniroto
+checkout, or copy it. The reference rig has md5 `b4d94b898fd5b5c48f32c9b9b903894b`.
 
-`uv run <command> --help` lists the options of a command. The package runs from its clone, and keeps `.cache/`, `dataset/` and `logs/` beside the code. The sources are `lafan1bvh`, `seed`, `amassx`, `lafan1`, `amass`, `motiondecode`, `kimodo`, `kimodolh2` and `kimodolh3`.
+## Run
 
-**Warning:** Check the license of a source before you share its motions. Most sources do not allow you to share them. See [Sources](docs/sources.md).
+```bash
+uv run download --dataset lafan1                         # into .cache/lafan1
+uv run build --dataset lafan1 --out motion_rrd/lafan1     # all layers
+uv run build --dataset seed --out motion_rrd/seed --layers s0 viz --workers 48  # rebuild robot layers only
+uv run serve --datasets lafan1=motion_rrd/lafan1          # catalog server on 127.0.0.1:51234
+rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
+```
 
-## Docs
+`--segments` and `--limit` build part of a dataset. A failed segment goes to `failed.txt`, and the build goes on. The
+`viz` layer draws the human on robot time, in step with the robot.
 
-- [Sources](docs/sources.md): the datasets, their licenses, and how to download them.
-- [Retargeting](docs/retargeting.md): the three methods, how the IK retargets a clip, the metrics, and the code layout.
-- [ReActor](docs/reactor.md): retargeting in physics, and its runs and studies.
-- [UMR](docs/umr.md): how to run UMR on Lite Pro.
-- [Compare the methods](docs/comparison.md): the IK, UMR and ReActor on the same frames, and why UMR slides.
-- [The file format](docs/store.md): the layers of a motion.
-- [The motion browser](docs/browser.md) and [Publish to the Hub](docs/publish.md).
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `src/lite_motion_retargeting/sources/` | One reader per source: download, takes, base layer, human layer, objects, labels |
+| `src/lite_motion_retargeting/human.py` | The types of a take, and the 19-body map of each skeleton |
+| `src/lite_motion_retargeting/objects.py` | Repair of object poses from the hands |
+| `src/lite_motion_retargeting/spans.py` | Span tables: kept and dropped spans of the human layer |
+| `src/lite_motion_retargeting/layers.py` | Write the base and human layers, read the human layer |
+| `src/lite_motion_retargeting/retarget.py` | The omniroto bridge and the lite_pro layer |
+| `src/lite_motion_retargeting/s0.py` | The s0 layer at 50 Hz, and the SuperMimic filter |
+| `src/lite_motion_retargeting/viz.py` | The viz layer, the dataset assets, and the blueprint |
+| `src/lite_motion_retargeting/recording.py` | Read and write Rerun recordings |
+| `src/lite_motion_retargeting/scripts/` | `download`, `build`, `serve` |
+| `assets/lite_pro/` | The omniroto asset of Lite Pro |
+| `docs/dataset.md` | The dataset format |
+
+## Constraints
+
+- BONES-SEED, OMOMO and HiPHI data must stay private: do not upload or publish them, or datasets built from them.
+- The HiPHI Hub repo is gated: accept its license on the Hub and log in before `uv run download --dataset hiphi`. Its
+  originals unpack to about 430 GB.
+- The catalog server keeps every registered file open and about 0.3 MB of memory per file. Raise `ulimit -n`, and serve
+  a sample of SEED (`--segments`), not all of it.
+- omniroto pins numpy, scipy and mujoco-core to exact versions, so that a solve gives the same result on each run.

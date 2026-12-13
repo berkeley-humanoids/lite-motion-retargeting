@@ -1,9 +1,7 @@
-.cache
-dataset
-data
-__pycache__/
-*.pyc
 .venv/
-uv.lock
-site/character.vrm
-logs
+__pycache__/
+.ruff_cache/
+.cache/
+motion_rrd/
+tests_out/
+logs/

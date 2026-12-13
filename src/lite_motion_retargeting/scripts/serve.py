@@ -1,62 +1,78 @@
-"""Serve the motion browser in ``site/`` on this machine.
+"""Serve datasets on a Rerun catalog server: `uv run serve --datasets <name>=<dataset folder> ...`.
 
-The page reads each motion as a byte range of a pack. ``python -m http.server`` answers
-a range request with the whole file, but this server answers it with the range.
+The server registers each layer folder of a dataset, its assets, its blueprint, and its span tables on the `time`
+timeline. It listens on 127.0.0.1 only: reach it through an SSH tunnel, then open it in a Rerun 0.44 viewer with
+`rerun rerun+http://localhost:<port>`.
 
-Usage:
-    uv run serve              # then open http://localhost:8000
-    uv run serve --port 8080
+The server keeps every registered file open: raise `ulimit -n` above the number of files first. It also keeps about
+0.3 MB of memory per file, so serve a sample of a large dataset (`--segments`), not all of it.
 """
 
-import io
-import os
-import re
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import time
+from dataclasses import dataclass
+from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+import rerun as rr
 import tyro
+from rerun.experimental.spans import SpanTable
 
-from .. import SITE_ROOT
+from ..recording import LAYERS
 
-
-class RangeRequestHandler(SimpleHTTPRequestHandler):
-    """A static file handler that also answers ``Range: bytes=<start>-<end>``."""
-
-    def send_head(self) -> io.BufferedIOBase | None:
-        """Send the response headers, and return the body to copy after them."""
-        match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
-        path = self.translate_path(self.path)
-        if match is None or not os.path.isfile(path):
-            return super().send_head()
-        size = os.path.getsize(path)
-        start = int(match[1])
-        stop = min(int(match[2]) + 1, size) if match[2] else size
-        if start >= stop:
-            self.send_error(416, "Range Not Satisfiable")
-            return None
-        # A range is one motion of a few hundred kB, so one read gets all of it.
-        with open(path, "rb") as file:
-            file.seek(start)
-            body = file.read(stop - start)
-        self.send_response(206)
-        self.send_header("Content-Type", self.guess_type(path))
-        self.send_header("Content-Range", f"bytes {start}-{stop - 1}/{size}")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        return io.BytesIO(body)
+# Files per registration call.
+BATCH = 5000
 
 
-def serve(port: int = 8000) -> None:
-    """Serve ``site/`` until you stop the server with Ctrl+C.
+@dataclass
+class Serve:
+  """Server options.
 
-    Args:
-        port: The port to listen on. The server listens on all interfaces.
-    """
-    server = ThreadingHTTPServer(("", port), partial(RangeRequestHandler, directory=str(SITE_ROOT)))
-    print(f"Serving {SITE_ROOT} at http://localhost:{port}")
-    server.serve_forever()
+  Attributes:
+    datasets: `<name>=<dataset folder>` pairs.
+    port: The port to listen on.
+    segments: A file that lists the segments to serve, one per line. Default: every segment.
+  """
+
+  datasets: tuple[str, ...]
+  port: int = 51234
+  segments: Path | None = None
 
 
 def main() -> None:
-    """Run :func:`serve` with the options on the command line."""
-    tyro.cli(serve)
+  options = tyro.cli(Serve)
+  chosen = set(options.segments.read_text().split()) if options.segments else None
+  server = rr.server.Server(host="127.0.0.1", port=options.port)
+  server.__enter__()
+  client = server.client()
+  for pair in options.datasets:
+    name, _, folder = pair.partition("=")
+    root = Path(folder).resolve()
+    dataset = client.create_dataset(name)
+    for layer in LAYERS:
+      files = sorted(path for path in (root / layer).glob("*.rrd") if chosen is None or path.stem in chosen)
+      for first in range(0, len(files), BATCH):
+        dataset.register([path.as_uri() for path in files[first : first + BATCH]], layer_name=layer).wait()
+      if files:
+        print(f"{name}: {len(files)} {layer} recordings", flush=True)
+    for asset in sorted((root / "assets").glob("*.rrd")):
+      dataset.register_asset(asset.as_uri())
+    if (root / "blueprint.rbl").exists():
+      dataset.register_blueprint((root / "blueprint.rbl").as_uri(), name="lite_pro")
+    for table in sorted((root / "spans").glob("*.parquet")):
+      rows = pq.read_table(table)
+      if chosen is not None:
+        rows = rows.filter(pc.is_in(rows["rerun_segment_id"], pa.array(sorted(chosen))))
+      columns = [
+        column
+        for column in rows.schema.names
+        if not column.startswith("rerun_") and column not in ("time:start", "time:end")
+      ]
+      spans = SpanTable.create(dataset, "time", name=f"{name}_{table.stem}", schema=rows.select(columns).schema)
+      for first in range(0, rows.num_rows, 100_000):
+        spans.write(rows.slice(first, 100_000), mode="upsert")
+      print(f"{name}: {rows.num_rows} {table.stem} spans", flush=True)
+  print(f"ready on {server.url()}", flush=True)
+  while True:
+    time.sleep(3600)

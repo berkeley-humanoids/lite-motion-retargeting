@@ -30,6 +30,8 @@ of the segments.
   kinematics. An object takes a cubic spline of its position and a rotation spline. So bone lengths hold, and a 30 Hz
   source (LAFAN1, OMOMO) has no velocity kink at its frames. On 30 Hz copies of 90 and 120 Hz pilots, this halves the
   body position error of slerp and linear positions (99th percentile 0.4 to 1.3 mm against 1.2 to 2.7 mm).
+- Robot body frames are the link frames of lite_description: in the A pose, each one is parallel to the world axes.
+  The `/s0/key_bodies` rotations are those link frames, with no offset.
 
 ## Layers
 

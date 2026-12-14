@@ -22,13 +22,17 @@ velocity bounds scale with the frame rate.
 
 The robot world is the human world scaled by s about the origin, with the floor that omniroto estimates for the span
 moved to z = 0: a human point p maps to `s * (p - [0, 0, floor])`.
+
+omniroto's scale s is the robot height over the human height (`roto.datasets.soma.bound_rig`). The robot height of the
+binding is the height of the CAD, and the head of Lite Pro is larger than a human head. So `load_robot` sets the robot
+height to `ROBOT_STATURE`.
 """
 
 import importlib.metadata
 import json
 import tempfile
 import time as clock
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +53,9 @@ from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timeline
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 ROBOT = REPOSITORY / "assets" / "lite_pro"
+# m. The stature of a human of the size of Lite Pro. It is set by hand and tuned on the retargeting results, because
+# the robot proportions are not human: the head is larger, and the legs are long for the torso.
+ROBOT_STATURE = 1.42
 # omniroto's reference SOMA rig (md5 b4d94b89), from `roto.datasets.soma.prepare`. It holds the SEED SOMA shapes,
 # so it stays out of git.
 SOMA_RIG = REPOSITORY / ".cache" / "soma_rig.npz"
@@ -93,7 +100,9 @@ class Solution:
 
 
 def load_robot() -> Robot:
-  return roto.load_robot(ROBOT)
+  """Load the omniroto asset of the robot, with the robot height `ROBOT_STATURE`."""
+  robot = roto.load_robot(ROBOT)
+  return replace(robot, soma={**robot.soma, "robot_height": np.float64(ROBOT_STATURE)})
 
 
 def omniroto_version() -> dict:

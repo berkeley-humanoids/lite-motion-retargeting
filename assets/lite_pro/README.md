@@ -8,7 +8,7 @@ body, and the SOMA binding of those slots. `roto.load_robot("assets/lite_pro")` 
 | `lite_pro_retarget.xml` | MJCF: free root joint, joint ranges and velocity limits, 33 convex-hull colliders, hand hulls, floor samples |
 | `lite_pro_visual.xml` | MJCF of the viewer: the bodies and joints of `lite_pro_retarget.xml`, the visual meshes of the hands, no colliders |
 | `retarget_slots.npz` | 426 surface slots on 28 bodies, at the bind pose (the zero pose) |
-| `soma_targets.npz` | The SOMA mesh point and normal of each slot; robot height 1.448 m |
+| `soma_targets.npz` | The SOMA mesh point and normal of each slot; robot height 1.448 m, which the bridge replaces with `ROBOT_STATURE` |
 | `meshes/` | Visual STL meshes |
 | `lite_pro.urdf` | The URDF that the joint limits come from |
 

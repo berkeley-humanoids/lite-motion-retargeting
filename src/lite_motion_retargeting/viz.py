@@ -163,8 +163,10 @@ def write_viz(
   if objects is None:
     return
   boxed = ~np.isnan(objects.box_size[:, 0])
-  shown = ~np.isnan(objects.quat[:, frames, 0]) & boxed[:, None]
-  quat = np.nan_to_num(objects.quat[:, frames])
+  known = ~np.isnan(objects.quat[:, frames, 0])
+  shown = known & boxed[:, None]
+  # A lost object has no pose. The identity stands in for its rotation; the viewer does not show it.
+  quat = np.where(known[..., None], objects.quat[:, frames], np.array([1.0, 0.0, 0.0, 0.0]))
   centers = scale * (objects.pos[:, frames] - down[None]) + np.einsum(
     "ntij,nj->nti", matrices(quat), scale * np.nan_to_num(objects.box_center)
   )

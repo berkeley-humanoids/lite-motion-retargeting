@@ -6,6 +6,7 @@ body, and the SOMA binding of those slots. `roto.load_robot("assets/lite_pro")` 
 | File | What it holds |
 | --- | --- |
 | `lite_pro_retarget.xml` | MJCF: free root joint, fingers fixed at zero, joint ranges and velocity limits, 33 convex-hull colliders, hand hulls, floor samples |
+| `lite_pro_visual.xml` | MJCF of the viewer: the bodies and joints of `lite_pro_retarget.xml`, the visual meshes of the hands, no colliders |
 | `retarget_slots.npz` | 426 surface slots on 28 bodies, at the bind pose (the zero pose) |
 | `soma_targets.npz` | The SOMA mesh point and normal of each slot; robot height 1.428 m |
 | `meshes/` | Visual STL meshes |
@@ -18,7 +19,8 @@ commit is the `lite` export of the 2026-12-11 CAD with the 3-DoF waist of `lite_
 joints have no parts, so `waist_yaw` and `waist_roll` have no mesh, no collider and no slots. In the zero pose, the arms
 point 8.6 degrees back from the lateral axis, because the shoulder pitch axis of the CAD tilts.
 
-1. `python tools/make_lite_pro.py <lite_description>/lite_description/robots/lite_pro/mjcf/lite_pro.xml assets/lite_pro`
+1. `python tools/make_lite_pro.py <lite_description>/lite_description/robots/lite_pro/mjcf/lite_pro.xml assets/lite_pro`: writes
+   `lite_pro_retarget.xml` and `lite_pro_visual.xml`. The next steps change only `lite_pro_retarget.xml`.
 2. `tools/write_urdf_limits.py lite_pro_retarget.xml lite_pro.urdf`: 34 joint ranges and velocity limits from the URDF.
    Then cap each velocity limit at 20 rad/s (min(URDF, 20)). The cap changes 16 joints: shoulders, elbows, wrists and
    ankle roll.

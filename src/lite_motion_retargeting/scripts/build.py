@@ -119,7 +119,7 @@ def robot_layers(job: Job) -> list[dict]:
     reason = drop_reason(bool(motion["keyword_ok"][0]), measured)
     retargeting = {**properties["retargeting"], **measured, "drop_reason": reason}
     with open_recording(job.out, "s0", job.segment, {"motion": motion, "retargeting": retargeting}) as stream:
-      write_s0(stream, names, spans, kinematics.key_offsets)
+      write_s0(stream, names, spans)
   if "viz" in job.layers:
     with open_recording(job.out, "viz", job.segment, properties) as stream:
       text = read_text(recording_path(job.out, "base", job.segment))

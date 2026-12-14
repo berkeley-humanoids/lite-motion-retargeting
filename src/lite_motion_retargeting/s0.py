@@ -10,7 +10,8 @@ The fields follow `Fluctlight/docs/s0-spec.md`:
   and the joints, and the rotation from step t - 1 to step t + 1 for the angular velocity, copied at the ends. Both
   root velocities are in the world frame.
 - Key bodies (spec §4.1): the six-point bodies, then the elbows and knees. A key body takes its position from one
-  body and its rotation from another, then turns by a fixed offset that puts it on the world axes in the zero pose.
+  body and its rotation from another. The rotation is that of the link frame, which lite_description puts on the
+  world axes in the A pose, the reference pose of its frames. So a key body needs no rotation offset.
 - Velocity labels (spec §4.3, §7): vx and vy in the heading frame, the yaw rate, and the pelvis height above the lower
   sole, each averaged over ±LABEL_WINDOW inside the span.
 - Masks: `velocity_valid` where the pelvis tilts less than MAX_TILT and the averaged height is at least MIN_HEIGHT.
@@ -100,7 +101,7 @@ class Span:
     velocity_labels: (T, 4), in the order of VELOCITY_LABELS.
     masks: (T, 4) bool, in the order of MASKS.
     soles: (T, 2, 3) lowest point of each foot.
-    lowest: (T,) height of the lowest body origin, without the fingers.
+    lowest: (T,) height of the lowest origin of a body with a joint.
   """
 
   step: np.ndarray
@@ -125,13 +126,8 @@ class Kinematics:
       [[self.model.body(position).id, self.model.body(rotation).id] for position, rotation in KEY_BODIES.values()]
     )
     self.foot_ids = [self.model.body(name).id for name in FEET]
-    self.body_ids = [b for b in range(1, self.model.nbody) if "finger" not in self.model.body(b).name]
+    self.body_ids = [b for b in range(1, self.model.nbody) if self.model.body_jntnum[b]]
     self.soles = [self._sole(foot) for foot in self.foot_ids]
-    # The rotation offset of each key body puts it on the world axes in the zero pose.
-    self.data.qpos[:] = 0.0
-    self.data.qpos[3] = 1.0
-    mujoco.mj_kinematics(self.model, self.data)
-    self.key_offsets = self.data.xquat[self.key_ids[:, 1]] * np.array([1.0, -1.0, -1.0, -1.0])
 
   def _sole(self, foot: int) -> np.ndarray:
     """Return the points of the collision geoms of a foot in the body frame: the vertices of each convex mesh."""
@@ -163,7 +159,6 @@ class Kinematics:
       for f, foot in enumerate(self.foot_ids):
         world = self.data.xpos[foot] + self.soles[f] @ self.data.xmat[foot].reshape(3, 3).T
         soles[t, f] = world[np.argmin(world[:, 2])]
-    key_quat = quat_multiply(key_quat, self.key_offsets)
     return key_pos, np.where(key_quat[..., :1] < 0.0, -key_quat, key_quat), soles, lowest
 
 
@@ -272,7 +267,7 @@ def drop_reason(keyword_ok: bool, measured: dict[str, float]) -> str:
   return next((check for check in CHECKS if failed[check]), "")
 
 
-def write_s0(stream: rr.RecordingStream, joint_names: list[str], spans: list[Span], key_offsets: np.ndarray) -> None:
+def write_s0(stream: rr.RecordingStream, joint_names: list[str], spans: list[Span]) -> None:
   stream.log(
     "/s0/info",
     rr.AnyValues(
@@ -280,7 +275,6 @@ def write_s0(stream: rr.RecordingStream, joint_names: list[str], spans: list[Spa
       key_bodies=list(KEY_BODIES),
       key_body_position_bodies=[position for position, _ in KEY_BODIES.values()],
       key_body_rotation_bodies=[rotation for _, rotation in KEY_BODIES.values()],
-      key_body_offsets_wxyz=key_offsets.reshape(-1),
       velocity_labels=list(VELOCITY_LABELS),
       masks=list(MASKS),
     ),

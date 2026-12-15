@@ -77,6 +77,7 @@ rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 - BONES-SEED, OMOMO and HiPHI data must stay private: do not upload or publish them, or datasets built from them.
 - The HiPHI Hub repo is gated: accept its license on the Hub and log in before `uv run download --dataset hiphi`. Its
   originals unpack to about 430 GB.
-- The catalog server keeps every registered file open and about 0.3 MB of memory per file. Raise `ulimit -n`, and serve
-  a sample of SEED (`--segments`), not all of it.
+- The catalog server registers the base layer of every segment, 0.1 MB of memory each, and the other layers of a segment
+  when a viewer opens it. A dataframe query finds only those layers: read the files to use the whole dataset. Raise
+  `ulimit -n` above the number of segments.
 - omniroto pins numpy, scipy and mujoco-core to exact versions, so that a solve gives the same result on each run.

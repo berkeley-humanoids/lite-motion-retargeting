@@ -50,8 +50,10 @@ def main() -> None:
     name, _, folder = pair.partition("=")
     root = Path(folder).resolve()
     dataset = client.create_dataset(name)
+    registered = set()
     for layer in LAYERS:
       files = sorted(path for path in (root / layer).glob("*.rrd") if chosen is None or path.stem in chosen)
+      registered |= {path.stem for path in files}
       for first in range(0, len(files), BATCH):
         dataset.register([path.as_uri() for path in files[first : first + BATCH]], layer_name=layer).wait()
       if files:
@@ -69,7 +71,12 @@ def main() -> None:
         for column in rows.schema.names
         if not column.startswith("rerun_") and column not in ("time:start", "time:end")
       ]
+      if unknown := set(rows["rerun_segment_id"].to_pylist()) - registered:
+        raise ValueError(f"{table}: {len(unknown)} segments have no recording, such as {min(unknown)}")
       spans = SpanTable.create(dataset, "time", name=f"{name}_{table.stem}", schema=rows.select(columns).schema)
+      # SpanTable checks the segments of each write with a scan of the segment table, which times out when the
+      # dataset has about 700,000 recordings (SEED). The check above against the registered files replaces it.
+      spans._check_segments = lambda segment_ids: None  # noqa: SLF001
       for first in range(0, rows.num_rows, 100_000):
         spans.write(rows.slice(first, 100_000), mode="upsert")
       print(f"{name}: {rows.num_rows} {table.stem} spans", flush=True)

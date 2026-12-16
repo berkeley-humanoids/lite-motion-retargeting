@@ -66,13 +66,16 @@ Every body is filled, fingers too, and `/human/filled` marks the filled frames.
 ## Spans
 
 `spans/human.parquet` has one row per span, in human time: `rerun_segment_id`, `rerun_span_id`, `time:start` and `time:end`
-(inclusive), `kind` (`kept`, `dropped` or `trial`), `reason`, `text`. The dropped reasons:
+(inclusive), `kind` (`kept`, `dropped`, `trial` or `reset`), `reason`, `text`. The dropped reasons:
 
 | Reason | When |
 | --- | --- |
 | `filled` | More than 0.5 s in a row is filled (no pose, or a pose that jumped). |
 | `jump` | A body turns faster than 30 rad/s between two frames, at a jump that the fill could not remove. |
-| `reset` | Outside the annotated trials (RoboMoCap). |
+
+A `trial` is an annotated trial, and a `reset` is the time outside the trials (RoboMoCap). The actor walks back or puts
+the objects back there, so the task text does not describe the motion. A kept span runs through both. To use only the
+trials, take the parts of the robot spans inside the `trial` rows.
 
 A lost object does not drop a span. `/human/objects/state` tells how each object pose was found: 0 tracked, 1 resting,
 2 in the hands, 3 lost. The pose of a lost object is a blend between two tracked poses. If an object is lost for more

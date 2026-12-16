@@ -4,14 +4,14 @@ A Rerun span table has one row per span: `rerun_segment_id`, `rerun_span_id`, an
 and `time:end` on the `time` timeline, the source seconds of the segment. A catalog server registers the file as a
 span table of the dataset (`rerun.experimental.spans.SpanTable`).
 
-`spans/human.parquet` holds the spans of the human layer, with three more columns: `kind` (kept, dropped or trial),
-`reason` (why a dropped span is dropped) and `text` (the task of a trial). Kept spans are the stretches between dropped
-spans. The robot layers hold only kept spans of MIN_KEPT or more. The dropped spans:
+`spans/human.parquet` holds the spans of the human layer, with three more columns: `kind` (kept, dropped, trial or
+reset), `reason` (why a dropped span is dropped) and `text` (the task of a trial). Kept spans are the stretches between
+dropped spans. The robot layers hold only kept spans of MIN_KEPT or more. A trial is annotated (RoboMoCap), and a reset
+is the time outside the trials, in which the actor prepares the next one. Both lie over the kept spans: a kept span runs
+through them. The dropped spans:
 
 - filled: more than SHORT_GAP in a row is filled, because the source had no pose there, or a pose that jumped.
 - jump: a body turns faster than SOURCE_JUMP from one frame to the next, at a jump that the fill could not remove.
-- reset: between two annotated trials (RoboMoCap).
-- object_lost: for more than SHORT_GAP, the tracker lost an object and the hands do not explain its move.
 
 `spans/lite_pro.parquet` holds one row per span that omniroto solved, with its solver facts and QA record.
 
@@ -26,8 +26,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation, Slerp
 
-from .human import Human, Labels, Objects, matrices, quat_multiply, runs
-from .objects import LOST
+from .human import Human, Labels, matrices, quat_multiply, runs
 
 # s. A reader fills a gap up to this long, and the object repair blends a lost pose up to this long, without a dropped
 # span. Over 0.5 s, a world blend of a lost object misses the track by 1.6 cm (median) in the RoboMoCap test.
@@ -127,7 +126,8 @@ def jumps_per_min(human: Human) -> float:
   return len(runs(jump_frames(human.quat, human.fps))) / (len(human.quat) / human.fps / 60.0)
 
 
-def _longer(mask: np.ndarray, frames: int) -> np.ndarray:
+def longer(mask: np.ndarray, frames: int) -> np.ndarray:
+  """Return the part of a (T,) mask that lies in runs of more than `frames`."""
   out = np.zeros_like(mask)
   for a, b in runs(mask):
     if b - a > frames:
@@ -135,18 +135,11 @@ def _longer(mask: np.ndarray, frames: int) -> np.ndarray:
   return out
 
 
-def human_spans(segment: str, human: Human, objects: Objects | None, labels: Labels) -> list[dict]:
-  """Return the span rows of the human layer of a segment. `objects` holds the repaired objects."""
+def human_spans(segment: str, human: Human, labels: Labels) -> list[dict]:
+  """Return the span rows of the human layer of a segment."""
   frames = len(human.pos)
   short = round(SHORT_GAP * human.fps)
-  times = np.arange(frames) / human.fps
-  dropped = {"jump": jump_frames(human.quat, human.fps), "filled": _longer(human.filled, short)}
-  if labels.trials:
-    dropped["reset"] = ~np.any([(times >= start) & (times <= end) for start, end, _ in labels.trials], axis=0)
-  if objects is not None:
-    # An object that the tracker never saw does not drop the segment.
-    seen = (objects.state != LOST).any(axis=1)
-    dropped["object_lost"] = _longer((objects.state[seen] == LOST).any(axis=0), short)
+  dropped = {"jump": jump_frames(human.quat, human.fps), "filled": longer(human.filled, short)}
 
   spans = [("dropped", reason, "", a, b) for reason, mask in dropped.items() for a, b in runs(mask)]
   spans += [("kept", "", "", a, b) for a, b in runs(~np.any(list(dropped.values()), axis=0))]
@@ -154,6 +147,10 @@ def human_spans(segment: str, human: Human, objects: Objects | None, labels: Lab
     ("trial", "", text, int(np.ceil(start * human.fps)), min(int(end * human.fps) + 1, frames))
     for start, end, text in labels.trials
   ]
+  if labels.trials:
+    times = np.arange(frames) / human.fps
+    reset = ~np.any([(times >= start) & (times <= end) for start, end, _ in labels.trials], axis=0)
+    spans += [("reset", "", "", a, b) for a, b in runs(reset)]
   rows = []
   for index, (kind, reason, text, a, b) in enumerate(sorted(spans, key=lambda span: (span[3], span[0]))):
     if b > a:

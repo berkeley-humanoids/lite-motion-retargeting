@@ -8,6 +8,9 @@ froze. Each run of bad frames between two good frames is a gap, and gets one tra
 - pinned: a hand frame (left, right, or both hands) explains the move. The pose of the object in that frame is measured
   at both edges and blends across the gap. With a hold at one edge only, the object rests until the hand reaches it
   (pick up), or rides the hand until it reaches its new pose (put down).
+- carried: no hand held the object at either edge, because its markers were hidden from before the pick up until after
+  the put down. The object rests at its old pose until a hand frame reaches it, rides that frame, and rests at its new
+  pose. The grasp, the pose of the object in the hand frame, must be the same at the pick up and at the put down.
 - lost: nothing explains the move. The pose blends in the world.
 
 A run of bad frames at the start or the end of a take rests at the nearest good pose if no hand holds the object near
@@ -23,6 +26,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from .human import Human, Objects, body19_joints, matrices, runs, wxyz
 
 TRACKED, RESTING, PINNED, LOST = 0, 1, 2, 3
+# The state of a carried object in the hands is PINNED, and RESTING before and after.
 
 # s. A hold within this time of a gap edge counts for the gap.
 EDGE = 0.5
@@ -37,6 +41,20 @@ PIN_TURN = 45.0
 FROZEN_OBJECT = 0.02
 FROZEN_HAND = 0.5
 FROZEN_FRAMES = 3
+# Hz and m. The search for a hidden carry tries pick ups and put downs at this rate, with the hands at most this far
+# from the box around the object, or from its center if it has no box.
+CARRY_RATE = 15.0
+CARRY_REACH = 0.20
+CARRY_REACH_NO_BOX = 0.60
+# m and degrees. The grasp can change this much during a hidden carry.
+CARRY_MOVE = 0.225
+CARRY_TURN = 90.0
+# The weights of a hidden carry: the distance of the hands from the object as a share of the reach, the speed of the
+# hands (s/m), and the benefit of both hands, because they carry 93% of the objects. Set on half of 424 tracked carries
+# that we hid, the rest gave a median error of 5 cm, and 3% without a carry.
+CARRY_DISTANCE = 8.0
+CARRY_SPEED = 4.0
+CARRY_BOTH_HANDS = 2.0
 
 
 def _angle(rotation_a: np.ndarray, rotation_b: np.ndarray) -> np.ndarray:
@@ -119,12 +137,50 @@ def _fill_gap(
     ride_pos[still], ride_rotation[still] = pos[rest], rotation[rest]
     return ride_pos, ride_rotation, PINNED
 
-  # The object moved with no hold at either edge: try each hand frame, and keep the closest.
-  fits = [fit for fit in (pinned(code) for code in (1, 2, 3)) if fit[2] <= PIN_MOVE and fit[3] <= PIN_TURN]
-  if fits:
-    out_pos, out_rotation, _, _ = min(fits, key=lambda fit: fit[2])
-    return out_pos, out_rotation, PINNED
   return world_pos, world_rotation, LOST
+
+
+def _ride(
+  pick: int, put: int, old: tuple, new: tuple, frame: tuple[np.ndarray, np.ndarray]
+) -> tuple[np.ndarray, np.ndarray]:
+  """Return the poses in [pick, put) of an object that rides a hand frame from its old pose to its new pose."""
+  frame_pos, frame_rotation = frame
+  pos_a, rotation_a = _relative(frame_pos[pick], frame_rotation[pick], *old)
+  pos_b, rotation_b = _relative(frame_pos[put], frame_rotation[put], *new)
+  weights = np.arange(put - pick) / (put - pick)
+  local = pos_a + weights[:, None] * (pos_b - pos_a)
+  inside = slice(pick, put)
+  out_pos = frame_pos[inside] + np.einsum("tij,tj->ti", frame_rotation[inside], local)
+  return out_pos, frame_rotation[inside] @ _blend(rotation_a, rotation_b, weights)
+
+
+def _carry(
+  a: int, b: int, pos: np.ndarray, rotation: np.ndarray, frames: dict, reach: float, fps: float
+) -> tuple[int, int, int] | None:
+  """Return the pick up frame, the put down frame and the hand code of a hidden carry in [a, b), or None.
+
+  The hands must hold the object in about the same grasp at its old pose, at the pick up, and at its new pose, at the
+  put down. The best carry changes the grasp least, with the hands close to the object and slow at both frames.
+  """
+  tries = np.arange(a, b, max(round(fps / CARRY_RATE), 1))
+  best, choice = np.inf, None
+  for code, (frame_pos, frame_rotation) in frames.items():
+    pos_a, rotation_a = _relative(frame_pos[tries], frame_rotation[tries], pos[a - 1], rotation[a - 1])
+    pos_b, rotation_b = _relative(frame_pos[tries], frame_rotation[tries], pos[b], rotation[b])
+    quat_a, quat_b = Rotation.from_matrix(rotation_a).as_quat(), Rotation.from_matrix(rotation_b).as_quat()
+    move = np.linalg.norm(pos_a[:, None] - pos_b[None], axis=-1)
+    turn = np.degrees(2.0 * np.arccos(np.abs(quat_a @ quat_b.T).clip(0.0, 1.0)))
+    speed = np.linalg.norm(frame_pos[tries + 1] - frame_pos[tries - 1], axis=-1) * fps / 2.0
+    far_a, far_b = np.linalg.norm(pos_a, axis=-1) / reach, np.linalg.norm(pos_b, axis=-1) / reach
+    cost = move / PIN_MOVE + turn / PIN_TURN - CARRY_BOTH_HANDS * (code == 3)
+    cost += np.add.outer(*(CARRY_DISTANCE * far / 2.0 + CARRY_SPEED * speed / 2.0 for far in (far_a, far_b)))
+    cost[(move > CARRY_MOVE) | (turn > CARRY_TURN) | np.logical_or.outer(far_a > 1.0, far_b > 1.0)] = np.inf
+    cost[np.tril_indices(len(tries))] = np.inf
+    if cost.min() < best:
+      best = cost.min()
+      pick, put = np.unravel_index(int(np.argmin(cost)), cost.shape)
+      choice = int(tries[pick]), int(tries[put]), code
+  return choice
 
 
 def repair_objects(objects: Objects, human: Human) -> Objects:
@@ -140,6 +196,9 @@ def repair_objects(objects: Objects, human: Human) -> Objects:
   out_pos = objects.pos.astype(np.float64)
   out_rotation = np.full((count, length, 3, 3), np.nan)
   state = np.full((count, length), LOST, dtype=np.uint8)
+  held_by = objects.held_by.copy()
+  boxes = np.linalg.norm(objects.box_center, axis=-1) + np.linalg.norm(objects.box_size, axis=-1) / 2.0
+  reach = np.where(np.isnan(boxes), CARRY_REACH_NO_BOX, boxes + CARRY_REACH)
   for k in range(count):
     valid = objects.valid[k].copy()
     held = objects.held_by[k]
@@ -161,8 +220,17 @@ def repair_objects(objects: Objects, human: Human) -> Objects:
           state[k, a:b] = RESTING
         continue
       codes = (int(np.bitwise_or.reduce(held[max(0, a - edge) : a])), int(np.bitwise_or.reduce(held[b : b + edge])))
-      pos[a:b], rotation[a:b], state[k, a:b] = _fill_gap(a, b, pos, rotation, frames, codes)
+      out = _fill_gap(a, b, pos, rotation, frames, codes)
+      if out[2] == LOST and (carry := _carry(a, b, pos, rotation, frames, reach[k], human.fps)):
+        pick, put, code = carry
+        pos[a:pick], rotation[a:pick], state[k, a:pick] = pos[a - 1], rotation[a - 1], RESTING
+        pos[put:b], rotation[put:b], state[k, put:b] = pos[b], rotation[b], RESTING
+        ride = _ride(pick, put, (pos[a - 1], rotation[a - 1]), (pos[b], rotation[b]), frames[code])
+        pos[pick:put], rotation[pick:put], state[k, pick:put] = *ride, PINNED
+        held_by[k, pick:put] = code
+        continue
+      pos[a:b], rotation[a:b], state[k, a:b] = out
   quat = np.full((count, length, 4), np.nan)
   known = ~np.isnan(out_rotation[..., 0, 0])
   quat[known] = wxyz(out_rotation[known])
-  return replace(objects, pos=out_pos, quat=quat, valid=state != LOST, state=state)
+  return replace(objects, pos=out_pos, quat=quat, valid=state != LOST, state=state, held_by=held_by)

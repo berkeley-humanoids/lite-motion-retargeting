@@ -44,6 +44,9 @@ SUPPORT = frozenset({"P25", "P41", "P42", "P43", "D02", "D60", "LM28", "LM29", "
 
 # s. A run of solved frames shorter than this at either end of a session is a stray solve.
 STRAY_RUN = 1.0
+# s. The smoothing filter of Nokov starts from a wrong pose and loses 20% of the error in each frame. A session that
+# starts with unsolved frames does not show it.
+WARM_UP = 0.25
 # Frames and rad. A joint whose world rotation leaves the median of this many frames around it by more than this angle
 # flips in that frame: Nokov solved it wrong. Most flips last one frame.
 FLIP_WINDOW = 9
@@ -89,6 +92,8 @@ def _bvh(path: Path) -> Bvh:
     solved[slice(*solved_runs.pop(0))] = False
   while solved_runs and solved_runs[-1][1] - solved_runs[-1][0] < STRAY_RUN * rate:
     solved[slice(*solved_runs.pop())] = False
+  if solved[0]:
+    solved[: round(WARM_UP * rate)] = False
   if not solved.any():
     raise ValueError(f"{path.parent.name}: no run of solved frames is {STRAY_RUN} s long")
   bvh.values = bvh.values.copy()

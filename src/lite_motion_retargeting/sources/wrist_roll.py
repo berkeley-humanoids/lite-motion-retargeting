@@ -2,7 +2,7 @@
 
 Each wrist and each hand carries two markers, one at the thumb side and one at the little-finger side. On some recording
 days an actor wore them swapped, or the capture software swapped their labels, for a whole session or for a part of it.
-Nokov then solves the forearm, the hand, or both, half a turn around the axis of the forearm. On one day the markers
+Nokov then solves the forearm, the hand, or both, half a turn around the axis of the forearm. On two days the markers
 sat a quarter turn off, forward on the wrist and backward on the hand. The joint positions stay right.
 
 The elbow tells the two cases apart. It is a hinge, so the shoulder, elbow and wrist of a bent arm give the plane of the

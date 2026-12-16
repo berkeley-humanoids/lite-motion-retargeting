@@ -49,7 +49,9 @@ from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation, RotationSpline
 
 from .human import Human, Objects, body19_joints, matrices, sample
+from .objects import LOST
 from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timelines
+from .spans import SHORT_GAP, longer
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 ROBOT = REPOSITORY / "assets" / "lite_pro"
@@ -65,6 +67,8 @@ OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
 # bodies up to 16 cm from the converged pose. On the HiPHI and OMOMO pilots, 100 gives the result of 300 on 9 of the
 # 10 spans that stop at 30.
 OMNI_MAX_ITER = 100
+# m. An object that is lost for more than SHORT_GAP stands this far below its blended pose, so that nothing touches it.
+PARKED = 10.0
 # Hz. The rate of the robot frames: the step rate of System 0.
 FPS = 50
 
@@ -175,7 +179,7 @@ def body19_clip(
 
   The clip file holds the samples at FPS sqrt(s) frames per second, so body19 reads each sample as one robot frame at
   FPS. An object goes into the clip if it has a mesh and a pose in every frame of [lo, hi). Its pose takes the splines
-  of a root body: a cubic spline of its position and a rotation spline.
+  of a root body: a cubic spline of its position and a rotation spline. A lost object stands PARKED below.
   """
   rotation, pos = sample(human, lo, hi, frames, joints)
   # body19 takes rest-normalized rotations: the identity in the T-pose.
@@ -189,13 +193,15 @@ def body19_clip(
     "rest": human.rest_pos[joints].astype(np.float64),
   }
   if objects is not None:
-    known, count = np.arange(lo, hi), len(objects.names)
+    known, count, nearest = np.arange(lo, hi), len(objects.names), np.round(frames).astype(int)
     keep = ~np.isnan(objects.quat[:, lo:hi]).any(axis=(1, 2)) & np.isin(objects.types, list(meshes))
     obj_pos, obj_quat = np.zeros((count, len(frames), 3)), np.tile([1.0, 0.0, 0.0, 0.0], (count, len(frames), 1))
     for index in np.flatnonzero(keep):
       obj_pos[index] = CubicSpline(known, objects.pos[index, lo:hi].astype(np.float64))(frames)
       spline = RotationSpline(known, Rotation.from_quat(objects.quat[index, lo:hi][:, [1, 2, 3, 0]].astype(np.float64)))
       obj_quat[index] = spline(frames).as_quat()[:, [3, 0, 1, 2]]
+      lost = longer(objects.state[index] == LOST, round(SHORT_GAP * human.fps))
+      obj_pos[index, lost[nearest], 2] -= PARKED
     size = np.ones(count) if objects.scale is None else objects.scale
     arrays |= {
       "obj_names": np.asarray(objects.names),

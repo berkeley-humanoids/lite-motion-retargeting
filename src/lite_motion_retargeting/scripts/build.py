@@ -89,7 +89,7 @@ def source_layers(job: Job) -> list[dict]:
   if "human" in job.layers:
     with open_recording(job.out, "human", job.segment, properties) as stream:
       write_human(stream, human, objects)
-  return human_spans(job.segment, human, objects, take.labels)
+  return human_spans(job.segment, human, take.labels)
 
 
 @cache

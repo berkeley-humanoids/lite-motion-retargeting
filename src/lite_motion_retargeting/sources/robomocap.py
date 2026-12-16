@@ -23,6 +23,7 @@ from scipy.spatial.transform import Rotation
 
 from ..human import Human, Labels, Objects, Take, fill_gaps, matrices, rest_positions, wxyz
 from .bvh import Bvh, bvh_base, forward_kinematics, read_bvh
+from .wrist_roll import ERRORS, roll_errors, undo
 
 REPO_ID = "BitRobot/robomocap"
 # Locomotion Primitives, Locomotion Posture and Dynamics, LocoManipulation, and Dynamic and Recovery. The other
@@ -44,6 +45,9 @@ SUPPORT = frozenset({"P25", "P41", "P42", "P43", "D02", "D60", "LM28", "LM29", "
 
 # s. A run of solved frames shorter than this at either end of a session is a stray solve.
 STRAY_RUN = 1.0
+# s. The smoothing filter of Nokov starts from a wrong pose and loses 20% of the error in each frame. A session that
+# starts with unsolved frames does not show it.
+WARM_UP = 0.25
 # Frames and rad. A joint whose world rotation leaves the median of this many frames around it by more than this angle
 # flips in that frame: Nokov solved it wrong. Most flips last one frame.
 FLIP_WINDOW = 9
@@ -89,11 +93,23 @@ def _bvh(path: Path) -> Bvh:
     solved[slice(*solved_runs.pop(0))] = False
   while solved_runs and solved_runs[-1][1] - solved_runs[-1][0] < STRAY_RUN * rate:
     solved[slice(*solved_runs.pop())] = False
+  if solved[0]:
+    solved[: round(WARM_UP * rate)] = False
   if not solved.any():
     raise ValueError(f"{path.parent.name}: no run of solved frames is {STRAY_RUN} s long")
   bvh.values = bvh.values.copy()
   bvh.values[~solved] = np.nan
   return bvh
+
+
+def _undo_rolls(names: list[str], rotations: np.ndarray, positions: np.ndarray, rest: np.ndarray, rate: float) -> None:
+  """Undo the roll errors of the forearms and hands in (T, J, 3, 3) world rotations in place."""
+  for side in ("left", "right"):
+    arm, forearm, hand = (names.index(f"{side.capitalize()}{part}") for part in ("Arm", "ForeArm", "Hand"))
+    normalized = [rotations[:, joint] @ rest.T for joint in (forearm, hand)]
+    error = ERRORS[roll_errors(*(positions[:, joint] for joint in (arm, forearm, hand)), *normalized, side, rate)]
+    for joint, rotation, roll in zip((forearm, hand), normalized, error.T):
+      rotations[:, joint] = undo(rotation, roll) @ rest
 
 
 def _flips(rotations: np.ndarray) -> np.ndarray:
@@ -231,15 +247,16 @@ def read_take(path: Path, root: Path) -> Take:
   bvh = _bvh(path)
   solved = np.flatnonzero(~np.isnan(bvh.values).any(axis=1))
   span = slice(int(solved[0]), int(solved[-1]) + 1)
-  values = bvh.values[span]
+  values, rate = bvh.values[span], 1.0 / bvh.frame_time
   rotations, positions = forward_kinematics(bvh, np.nan_to_num(values), to_world)
   unsolved = np.isnan(values).any(axis=1)
   fill_gaps(rotations, positions, unsolved)
+  rest_rotation = np.broadcast_to(FACE_X @ to_world, (len(bvh.names), 3, 3))
+  _undo_rolls(bvh.names, rotations, positions, rest_rotation[0], rate)
   flips = _flips(rotations)
   fill_gaps(rotations, positions, flips)
   rotations, positions = _smooth(rotations, positions)
 
-  rest_rotation = np.broadcast_to(FACE_X @ to_world, (len(bvh.names), 3, 3))
   floor = [bvh.names.index(name) for name in ("LeftToeBase", "RightToeBase")]
   human = Human(
     skeleton="nokov",

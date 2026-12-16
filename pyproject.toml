@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = "==3.14.*"
 dependencies = [
   # omniroto pins numpy, scipy and mujoco-core to exact versions, for solutions that repeat bit for bit.
-  "roto-motion @ git+https://github.com/T-K-233/omniroto@1e69bf0e7c431c9a4ad1a5d1c8a0568d9e424ffc",
+  "roto-motion @ git+https://github.com/T-K-233/omniroto@c987f9893154c912fe861cc452b797f42fd26a8f",
   "rerun-sdk[catalog]==0.44.0",
   "grpcio>=1.80",
   "huggingface_hub>=1.0",

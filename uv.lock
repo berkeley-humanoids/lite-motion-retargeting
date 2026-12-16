@@ -271,7 +271,7 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "joblib", specifier = ">=1.5" },
     { name = "rerun-sdk", extras = ["catalog"], specifier = "==0.44.0" },
-    { name = "roto-motion", git = "https://github.com/T-K-233/omniroto?rev=1e69bf0e7c431c9a4ad1a5d1c8a0568d9e424ffc" },
+    { name = "roto-motion", git = "https://github.com/T-K-233/omniroto?rev=c987f9893154c912fe861cc452b797f42fd26a8f" },
     { name = "tyro", specifier = ">=0.9" },
 ]
 
@@ -537,7 +537,7 @@ catalog = [
 [[package]]
 name = "roto-motion"
 version = "0.2.0"
-source = { git = "https://github.com/T-K-233/omniroto?rev=1e69bf0e7c431c9a4ad1a5d1c8a0568d9e424ffc#1e69bf0e7c431c9a4ad1a5d1c8a0568d9e424ffc" }
+source = { git = "https://github.com/T-K-233/omniroto?rev=c987f9893154c912fe861cc452b797f42fd26a8f#c987f9893154c912fe861cc452b797f42fd26a8f" }
 dependencies = [
     { name = "mujoco-core" },
     { name = "numpy" },

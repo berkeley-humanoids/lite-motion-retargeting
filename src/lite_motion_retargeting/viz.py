@@ -46,9 +46,13 @@ BODY19_STICKS = (
 
 
 def robot_tree() -> MjcfTree:
-  """Load the robot model of omniroto under `/lite_pro`, with its frames named after its bodies."""
+  """Load the viewer model of the robot under `/lite_pro`, with its frames named after its bodies.
+
+  The viewer model has the bodies and joints of the omniroto model, and the meshes of the hands. The omniroto model
+  draws each hand as a hull of vertices, which the MJCF loader of Rerun skips.
+  """
   return MjcfTree.from_file_path(
-    ROBOT / "lite_pro_retarget.xml", ROBOT_NAME, static_transform_entity_path=f"/{ROBOT_NAME}/tf_static"
+    ROBOT / "lite_pro_visual.xml", ROBOT_NAME, static_transform_entity_path=f"/{ROBOT_NAME}/tf_static"
   )
 
 
@@ -203,10 +207,7 @@ def write_blueprint(dataset: Path) -> None:
         name="Lite Pro",
         contents=[f"/{ROBOT_NAME}/**", "/viz/**"],
         spatial_information=rrb.SpatialInformation(target_frame=WORLD),
-        overrides={
-          f"/{ROBOT_NAME}/collision_geometries": rrb.EntityBehavior(visible=False),
-          "/viz/human/body19": rrb.EntityBehavior(visible=False),
-        },
+        overrides={"/viz/human/body19": rrb.EntityBehavior(visible=False)},
       ),
       rrb.Vertical(
         rrb.TimeSeriesView(origin="/s0/velocity_labels", name="velocity labels"),

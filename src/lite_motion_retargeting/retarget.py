@@ -178,8 +178,8 @@ def body19_clip(
   """Return the omniroto clip of a human by its 19 bodies at the fractional source frames `frames`, with the objects.
 
   The clip file holds the samples at FPS sqrt(s) frames per second, so body19 reads each sample as one robot frame at
-  FPS. An object goes into the clip if it has a mesh and a pose in every frame of [lo, hi). Its pose takes the splines
-  of a root body: a cubic spline of its position and a rotation spline. A lost object stands PARKED below.
+  FPS. An object goes into the clip if it has a placed mesh and a pose in every frame of [lo, hi). Its pose takes the
+  splines of a root body: a cubic spline of its position and a rotation spline. A lost object stands PARKED below.
   `holds` of an object tells omniroto which hand holds it in each robot frame.
   """
   rotation, pos = sample(human, lo, hi, frames, joints)
@@ -195,7 +195,7 @@ def body19_clip(
   }
   if objects is not None:
     known, count, nearest = np.arange(lo, hi), len(objects.names), np.round(frames).astype(int)
-    keep = ~np.isnan(objects.quat[:, lo:hi]).any(axis=(1, 2)) & np.isin(objects.types, list(meshes))
+    keep = ~np.isnan(objects.quat[:, lo:hi]).any(axis=(1, 2)) & ~np.isnan(objects.box_center).any(axis=1)
     obj_pos, obj_quat = np.zeros((count, len(frames), 3)), np.tile([1.0, 0.0, 0.0, 0.0], (count, len(frames), 1))
     for index in np.flatnonzero(keep):
       obj_pos[index] = CubicSpline(known, objects.pos[index, lo:hi].astype(np.float64))(frames)

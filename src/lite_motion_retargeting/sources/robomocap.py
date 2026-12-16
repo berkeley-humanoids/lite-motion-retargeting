@@ -23,6 +23,7 @@ from scipy.spatial.transform import Rotation
 
 from ..human import Human, Labels, Objects, Take, fill_gaps, matrices, rest_positions, wxyz
 from .bvh import Bvh, bvh_base, forward_kinematics, read_bvh
+from .object_markers import mesh_pose
 from .wrist_roll import ERRORS, roll_errors, undo
 
 REPO_ID = "BitRobot/robomocap"
@@ -158,8 +159,9 @@ def object_meshes(root: Path) -> dict[str, Path]:
 def _objects(path: Path, root: Path, span: slice, frames: int) -> Objects | None:
   """Read the objects of a session on the frames `span` of its BVH, or None if the session tracks none.
 
-  A `mesh` pose is the pose of the scanned mesh, with a box around it. A `rigid_body` pose is the frame that Nokov
-  fitted to the markers, with no aligned mesh, such as a table: its box is NaN.
+  A `mesh` pose is the pose of the scanned mesh, and a `rigid_body` pose is the frame that Nokov fitted to the markers.
+  The marker layouts of `object_markers` move both kinds to the mesh. A `rigid_body` object without a layout, such as a
+  table, keeps the marker frame, and its box is NaN.
   """
   folder = path.parent / "motions"
   if not (folder / "objects.npz").exists():
@@ -177,17 +179,23 @@ def _objects(path: Path, root: Path, span: slice, frames: int) -> Objects | None
   transform = on_frames(data["T_world_obj"], np.nan).astype(np.float64)
   valid = on_frames(data["valid"], False)
   transform[~valid] = np.nan
-  boxes = {name: (entry["centre_m"], entry["extent_m"]) for name, entry in _object_index(root).items()}
-  center, size = np.full((count, 3), np.nan), np.full((count, 3), np.nan)
-  for k, (kind, frame) in enumerate(zip(data["object_type"], data["pose_frame"])):
-    if frame == "mesh" and kind in boxes:
-      center[k], size[k] = boxes[kind]
   markers = np.full((count, span.stop - span.start, 0, 3), np.nan)
   if (folder / "object_markers.npz").exists():
     marker_data = np.load(folder / "object_markers.npz")
     order = [list(marker_data["names"]).index(name) for name in data["names"] if name in marker_data["names"]]
     if len(order) == count:
       markers = on_frames(marker_data["markers_m"][order], np.nan)
+  boxes = {name: (entry["centre_m"], entry["extent_m"]) for name, entry in _object_index(root).items()}
+  center, size = np.full((count, 3), np.nan), np.full((count, 3), np.nan)
+  for k, (kind, frame) in enumerate(zip(data["object_type"], data["pose_frame"])):
+    pose = None
+    if valid[k].any():
+      rotation, pos = transform[k, valid[k], :3, :3], transform[k, valid[k], None, :3, 3]
+      pose = mesh_pose(kind, np.nanmedian((markers[k, valid[k]] - pos) @ rotation, axis=0))
+    if pose is not None:
+      transform[k] = transform[k] @ pose
+    if kind in boxes and (pose is not None or frame == "mesh"):
+      center[k], size[k] = boxes[kind]
   quat = np.full((count, transform.shape[1], 4), np.nan)
   quat[valid] = wxyz(transform[valid][:, :3, :3])
   return Objects(

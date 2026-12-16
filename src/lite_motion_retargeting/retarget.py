@@ -180,6 +180,7 @@ def body19_clip(
   The clip file holds the samples at FPS sqrt(s) frames per second, so body19 reads each sample as one robot frame at
   FPS. An object goes into the clip if it has a mesh and a pose in every frame of [lo, hi). Its pose takes the splines
   of a root body: a cubic spline of its position and a rotation spline. A lost object stands PARKED below.
+  `holds` of an object tells omniroto which hand holds it in each robot frame.
   """
   rotation, pos = sample(human, lo, hi, frames, joints)
   # body19 takes rest-normalized rotations: the identity in the T-pose.
@@ -216,6 +217,11 @@ def body19_clip(
     path = Path(folder) / "span.npz"
     np.savez(path, **arrays)
     clip = body19.load_clip(path, robot, SOMA_RIG, meshes=meshes, out_fps=FPS)
+  hands = [kin.load_model(robot.model_path).body(f"{side}_hand").id for side in ("left", "right")]
+  for scene_object in clip.objects:
+    # body19 names an object `<index>_<name>`. Bit 1 of `held_by` is the left hand, and bit 2 the right hand.
+    held = objects.held_by[int(scene_object.name.split("_", 1)[0]), nearest]
+    scene_object.holds = {hand: (held & bit > 0).astype(np.float64) for hand, bit in zip(hands, (1, 2))}
   if len(clip.source.targets) != len(frames):
     raise RuntimeError(f"body19 gave {len(clip.source.targets)} frames for {len(frames)} samples")
   return clip

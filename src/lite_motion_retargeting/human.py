@@ -19,7 +19,7 @@ class Human:
   """The bodies of one take at the source rate.
 
   Attributes:
-    skeleton: The skeleton family, which names the joints: `lafan1`, `soma`, `nokov`, `smplx` or `hiphi`.
+    skeleton: The skeleton family, which names the joints: `lafan1`, `soma`, `nokov`, `smplx`, `hiphi` or `mmd`.
     names: (J,) body names.
     parents: (J,) index of the parent of each body, -1 for the root.
     rest_pos: (J, 3) T-pose positions, m.
@@ -342,6 +342,29 @@ BODY19: dict[str, dict[str, str]] = {
     "right_shoulder": "right_shoulder",
     "right_elbow": "right_elbow",
     "right_hand": "right_wrist",
+  },
+  # An MMD twist bone sits on the joint that it turns about, so the twist bones carry the turn of the arm about its
+  # axis: `arm_twist` at the shoulder and `wrist_twist` at the elbow.
+  "mmd": {
+    "pelvis": "lower_body",
+    "left_hip": "leg_l",
+    "left_knee": "knee_l",
+    "left_foot": "ankle_l",
+    "left_toe": "toe_l",
+    "right_hip": "leg_r",
+    "right_knee": "knee_r",
+    "right_foot": "ankle_r",
+    "right_toe": "toe_r",
+    "waist": "upper_body",
+    "chest": "upper_body2",
+    "neck": "neck",
+    "head": "head",
+    "left_shoulder": "arm_twist_l",
+    "left_elbow": "wrist_twist_l",
+    "left_hand": "wrist_l",
+    "right_shoulder": "arm_twist_r",
+    "right_elbow": "wrist_twist_r",
+    "right_hand": "wrist_r",
   },
 }
 # The joint of a body when the skeleton lacks the joint of BODY19. Some HiPHI takes have a short spine, Spine and

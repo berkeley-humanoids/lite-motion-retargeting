@@ -9,7 +9,7 @@
 
 from types import ModuleType
 
-from . import hiphi, lafan1, omomo, robomocap, seed
+from . import hiphi, lafan1, mmd, omomo, robomocap, seed
 
 SOURCES: dict[str, ModuleType] = {
   "lafan1": lafan1,
@@ -17,6 +17,7 @@ SOURCES: dict[str, ModuleType] = {
   "robomocap": robomocap,
   "omomo": omomo,
   "hiphi": hiphi,
+  "mmd_motions": mmd,
 }
 # The license of each source, and the credit it asks for.
 LICENSES = {
@@ -25,4 +26,5 @@ LICENSES = {
   "robomocap": "CC BY 4.0, credit BitRobot",
   "omomo": "no stated terms, private",
   "hiphi": "ModalityNet Open Research License, non-commercial, no redistribution, credit HiPHI, Noitom Robotics",
+  "mmd_motions": "the terms of each motion author, mostly no redistribution: keep private",
 }

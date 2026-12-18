@@ -11,7 +11,8 @@ the semi-standard bones on the joints of a VRM character, `<root>/character.vrm`
 into the A-pose of MMD. A twist bone sits on the joint that it turns about: a turn about the axis of the arm moves no
 child. The translations of the motion scale by UNIT. Each leg reaches its targets as MMD's IK does: the knee bends
 only forward, about the axis of the hip, and the thigh and the ankle turn by the smallest rotation from their keyed
-rotations.
+rotations. Where the straight leg is too short for 足ＩＫ, MMD leaves the foot in the air: the reader lowers the body
+until the leg reaches it.
 
 The human layer holds the bones of that model but the root, the IK targets and the fingers, under English names, at
 the frame rate of the motion. The base layer holds the keyed values of the VMD bones in each frame, fingers too, in
@@ -286,6 +287,30 @@ def forward(local: np.ndarray, shift: np.ndarray, apose: np.ndarray) -> tuple[np
   return world, pos
 
 
+def drop_to_reach(local: np.ndarray, shift: np.ndarray, apose: np.ndarray, on: dict[str, np.ndarray]) -> None:
+  """Lower the body in `shift` in place, so that each leg reaches 足ＩＫ in the frames where its IK is `on`.
+
+  MMD leaves the ankle short of a target that the straight leg cannot reach, so the foot floats. A motion captured with
+  straight legs and a wide stance does that in a third of its frames on NAI.
+  """
+  world, pos = forward(local, shift, apose)
+  drop = np.zeros(len(local))
+  axis = np.array([0.0, 1.0, 0.0])
+  for side in ("l", "r"):
+    leg, knee, ankle = (NAMES.index(f"{bone}_{side}") for bone in ("leg", "knee", "ankle"))
+    a, b = apose[knee] - apose[leg], apose[ankle] - apose[knee]
+    along = axis * (b @ axis)
+    # The longest reach of the knee hinge, as in solve_legs.
+    longest = np.sqrt(a @ a + b @ b + 2.0 * (a @ along + np.hypot(a @ (b - along), a @ np.cross(axis, b))))
+    to_target = pos[:, NAMES.index(f"leg_ik_{side}")] - pos[:, leg]
+    level = np.sum(to_target[:, :2] ** 2, axis=1)
+    # A target farther to the side than the leg is long stays out of reach at any height.
+    need = -to_target[:, 2] - np.sqrt(np.maximum(longest**2 - level, 0.0))
+    drop = np.where(on[f"leg_ik_{side}"] & (level < longest**2), np.maximum(drop, need), drop)
+  root = world[:, NAMES.index("root")]
+  shift[:, NAMES.index("center")] -= np.einsum("tji,j->ti", root, [0.0, 0.0, 1.0]) * drop[:, None]
+
+
 def solve_legs(local: np.ndarray, shift: np.ndarray, apose: np.ndarray, on: dict[str, np.ndarray]) -> None:
   """Turn the legs of `local` in place to reach the IK targets, in the frames where the IK is `on`.
 
@@ -384,7 +409,9 @@ def read_take(path: Path, root: Path) -> Take:
     for side in ("l", "r"):
       giver = NAMES.index(source if source in NAMES else f"{source}_{side}")
       local[:, NAMES.index(f"{bone}_{side}")] = np.swapaxes(local[:, giver], 1, 2)
-  solve_legs(local, shift, apose, _ik_on(vmd, vmd.frames))
+  on = _ik_on(vmd, vmd.frames)
+  drop_to_reach(local, shift, apose, on)
+  solve_legs(local, shift, apose, on)
   world, pos = forward(local, shift, apose)
   shown = [index for index, name in enumerate(NAMES) if _kind(name) not in HIDDEN]
   parents = [NAMES.index(parent) if parent and _kind(parent) not in HIDDEN else -1 for _, _, parent, _ in BONES]

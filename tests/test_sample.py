@@ -1,6 +1,7 @@
 """The human sampled at the robot frames: exact at the source frames, smooth between them, and on the 50 Hz steps."""
 
 import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation
 
 from lite_motion_retargeting.human import Human, sample, wxyz
@@ -62,12 +63,12 @@ def test_sample_follows_accelerating_joints_between_frames():
   np.testing.assert_allclose(bones, np.broadcast_to([0.5, 0.3], bones.shape), atol=1e-6)
 
 
-def test_robot_frames_sit_on_the_50_hz_steps():
-  scale = 0.85
-  step = robot_steps(1.234, 7.5, scale)
-  assert step[0] / (FPS * np.sqrt(scale)) >= 1.234 and (step[0] - 1) / (FPS * np.sqrt(scale)) < 1.234
-  solution = Solution(step[0] / (FPS * np.sqrt(scale)), scale, 0.0, np.zeros((len(step), 7)), [], {})
+@pytest.mark.parametrize("time_scale", [np.sqrt(0.85), 1.0])
+def test_robot_frames_sit_on_the_50_hz_steps(time_scale):
+  step = robot_steps(1.234, 7.5, time_scale)
+  assert step[0] / (FPS * time_scale) >= 1.234 and (step[0] - 1) / (FPS * time_scale) < 1.234
+  solution = Solution(step[0] / (FPS * time_scale), 0.85, time_scale, 0.0, np.zeros((len(step), 7)), [], {})
   np.testing.assert_array_equal(solution.steps(), step)
   human_time, robot_time = solution.times()
   np.testing.assert_allclose(robot_time, step / FPS)
-  np.testing.assert_allclose(human_time * np.sqrt(scale), robot_time)
+  np.testing.assert_allclose(human_time * time_scale, robot_time)

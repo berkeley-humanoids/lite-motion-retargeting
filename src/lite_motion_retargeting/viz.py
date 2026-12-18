@@ -135,7 +135,7 @@ def write_viz(
     span_time, _ = solution.times()
     floor[(human_time >= span_time[0] - 1e-6) & (human_time <= span_time[-1] + 1e-6)] = solution.floor
   down = np.stack([np.zeros_like(floor), np.zeros_like(floor), floor], axis=1)
-  indexes = timelines(np.sqrt(scale) * human_time)
+  indexes = timelines(solutions[0].time_scale * human_time)
   points = scale * (human.pos[frames] - down[:, None])
   pairs = np.array([(parent, child) for child, parent in enumerate(human.parents) if parent >= 0])
   _send_sticks(stream, "/viz/human/skeleton", indexes, points, pairs, [255, 150, 40])
@@ -146,7 +146,7 @@ def write_viz(
   starts = np.array([start for start, _ in text])
   stream.send_columns(
     "/viz/text",
-    indexes=timelines(np.sqrt(scale) * starts),
+    indexes=timelines(solutions[0].time_scale * starts),
     columns=rr.TextDocument.columns(text=[words for _, words in text]),
   )
 

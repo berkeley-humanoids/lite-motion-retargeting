@@ -58,7 +58,7 @@ class Objects:
     quat: (N, T, 4) world rotations, wxyz, NaN where there is no pose.
     valid: (N, T) frames with a pose.
     held_by: (N, T) 0 none, 1 left hand, 2 right hand, 3 both hands.
-    box_center: (N, 3) center of the box around the mesh, in the mesh frame, m. NaN for an object with no mesh.
+    box_center: (N, 3) center of the box around the mesh, in the mesh frame, m. NaN for an object with no placed mesh.
     box_size: (N, 3) size of that box, m.
     markers: (N, T, K, 3) the markers of each object, NaN where unseen.
     scale: (N,) mesh scale, for a source that scales its meshes (OMOMO).

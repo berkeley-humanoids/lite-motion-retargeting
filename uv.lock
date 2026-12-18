@@ -310,6 +310,11 @@ wheels = [
 ]
 
 [[package]]
+name = "lite-description"
+version = "0.5.0"
+source = { git = "https://github.com/berkeley-humanoids/lite_description?rev=adfa06d0a9eedae8fef732f78dcd4a36b15d8f21#adfa06d0a9eedae8fef732f78dcd4a36b15d8f21" }
+
+[[package]]
 name = "lite-motion-retargeting"
 version = "0.1.0"
 source = { editable = "." }
@@ -317,6 +322,7 @@ dependencies = [
     { name = "grpcio" },
     { name = "huggingface-hub" },
     { name = "joblib" },
+    { name = "lite-description" },
     { name = "rerun-sdk", extra = ["catalog"] },
     { name = "roto-motion" },
     { name = "tyro" },
@@ -334,6 +340,7 @@ requires-dist = [
     { name = "grpcio", specifier = ">=1.80" },
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "joblib", specifier = ">=1.5" },
+    { name = "lite-description", git = "https://github.com/berkeley-humanoids/lite_description?rev=adfa06d0a9eedae8fef732f78dcd4a36b15d8f21" },
     { name = "rerun-sdk", extras = ["catalog"], specifier = "==0.44.0" },
     { name = "roto-motion", git = "https://github.com/T-K-233/omniroto?rev=c987f9893154c912fe861cc452b797f42fd26a8f" },
     { name = "tyro", specifier = ">=0.9" },

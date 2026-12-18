@@ -13,9 +13,9 @@ The `lite_pro` layer is named after its robot, the Berkeley Humanoid Lite Pro.
 
 The `human` layer holds each take in one world for all sources: z up, metres, the floor at z = 0, every joint of the
 source skeleton. The robot layers read only the `human` layer. The `time` timeline of each layer runs on its own clock:
-human time in `base` and `human`, robot time (`sqrt(scale) * human time`) in the robot layers. The robot layers hold
-one frame per 50 Hz step of robot time: the bridge samples the human there, with splines on the skeleton, and omniroto
-solves at 50 Hz.
+human time in `base` and `human`, robot time in the robot layers. MMD keeps human time for music sync.
+Other sources multiply it by `sqrt(scale)`. The bridge samples the skeleton with splines at 50 Hz on the robot clock.
+Omniroto solves at that rate.
 
 ## Sources
 
@@ -26,7 +26,7 @@ solves at 50 Hz.
 | `robomocap` | 4,746 sessions, 120 Hz | Nokov, 23 joints, objects | 19 bodies + objects | OmniRoto | CC BY 4.0, credit BitRobot |
 | `omomo` | 5,882 sequences, 30 Hz | SMPL-X, 24 joints, objects | 19 bodies + objects | OmniRoto | no stated terms: keep private |
 | `hiphi` | 17,626 BVH (mirrors left out), 90 Hz | Noitom, 55 joints, objects | 19 bodies + objects | OmniRoto | ModalityNet Open Research License: non-commercial, no redistribution, credit HiPHI, Noitom Robotics |
-| `mmd_motions` | VMD files, 30 Hz | MMD semi-standard bones on a VRM character, 34 joints | 19 bodies | roto | the terms of each motion author, mostly no redistribution: keep private |
+| `mmd_motions` | VMD files, 30 or 60 Hz | MMD semi-standard bones on a VRM character, 34 joints | 19 bodies | roto | the terms of each motion author, mostly no redistribution: keep private |
 
 RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
 recovery. Each source module (`src/lite_motion_retargeting/sources/`) tells how its reader works.
@@ -55,6 +55,14 @@ rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 
 `--segments` and `--limit` build part of a dataset. A failed segment goes to `failed.txt`, and the build goes on. The
 `viz` layer draws the human on robot time, in step with the robot.
+
+By default the build divides the available CPUs among active solver workers, up to 16 threads each.
+Use `--threads 1` for the previous CPU budget or set an explicit limit on shared machines.
+The wheel bundles the Lite Pro assets. Keep the private SOMA rig in `.cache/soma_rig.npz` under the working directory
+for a wheel install, or under the repository root for an editable install.
+
+Run `uv run pytest` for regressions and `uv run tools/prove_invariants.py` for the algebraic checks.
+See the [audit](docs/audit.md) for performance measurements, assumptions and coverage gaps.
 
 ## Layout
 

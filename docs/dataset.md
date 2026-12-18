@@ -20,11 +20,10 @@ of the segments.
 - Recordings store quaternions as xyzw (Rerun). Python arrays in this repo are wxyz.
 - Timelines: `time` (duration, seconds) in every layer, on the clock of that layer: human time in base and human,
   robot time in lite_pro, s0 and viz. `step` (sequence, 50 Hz index, `time = step / 50`) in s0.
-- A robot of scale s plays a source at sqrt(s) of its speed (omniroto's time rule): `robot time = time_scale * human
-  time` in a segment, with `time_scale = sqrt(s)` in the `retargeting` properties. For Lite Pro, s is about 0.80 on SEED
-  and 0.75 to 1.05 on the other sources.
+- Each segment stores `time_scale` in its retargeting properties. Robot time equals `time_scale * human time`.
+  MMD keeps `time_scale = 1` to stay in sync with music. Other sources use `sqrt(s)` for robot-to-human scale s.
 - The robot frames sit on the 50 Hz steps of robot time, in lite_pro and s0 alike: frame `step` is at robot time `step / 50`
-  and at human time `step / (50 sqrt(s))`. The bridge samples the human at those times, from the source rate, and
+  and at human time `step / (50 time_scale)`. The bridge samples the human at those times, from the source rate, and
   omniroto solves the frames at 50 Hz. The samples follow the skeleton: a rotation spline of each local rotation, a
   cubic spline of each root position, and the offset of each joint in the frame of its parent linearly, then forward
   kinematics. An object takes a cubic spline of its position and a rotation spline. So bone lengths hold, and a 30 Hz

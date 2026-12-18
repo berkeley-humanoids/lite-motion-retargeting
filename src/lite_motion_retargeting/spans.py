@@ -26,7 +26,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from scipy.spatial.transform import Rotation, Slerp
 
-from .human import Human, Labels, matrices, quat_multiply, runs
+from .human import Human, Labels, matrices, runs
 
 # s. A reader fills a gap up to this long, and the object repair blends a lost pose up to this long, without a dropped
 # span. Over 0.5 s, a world blend of a lost object misses the track by 1.6 cm (median) in the RoboMoCap test.
@@ -44,8 +44,9 @@ BOUNDS = ("time:start", "time:end")
 
 def turn_speeds(quat: np.ndarray, fps: float) -> np.ndarray:
   """Return the (T - 1, ...) speeds, rad/s, at which (T, ..., 4) wxyz rotations turn from each frame to the next."""
-  step = quat_multiply(quat[1:], quat[:-1] * np.array([1.0, -1.0, -1.0, -1.0]))
-  return 2.0 * np.arccos(np.abs(step[..., 0]).clip(0.0, 1.0)) * fps
+  # Only the scalar part of q_next * conjugate(q_prev) determines the angle.
+  dot = np.einsum("...i,...i->...", quat[1:], quat[:-1], dtype=np.float64)
+  return 2.0 * np.arccos(np.abs(dot).clip(0.0, 1.0)) * fps
 
 
 def jump_frames(quat: np.ndarray, fps: float) -> np.ndarray:
@@ -143,13 +144,13 @@ def human_spans(segment: str, human: Human, labels: Labels) -> list[dict]:
 
   spans = [("dropped", reason, "", a, b) for reason, mask in dropped.items() for a, b in runs(mask)]
   spans += [("kept", "", "", a, b) for a, b in runs(~np.any(list(dropped.values()), axis=0))]
-  spans += [
-    ("trial", "", text, int(np.ceil(start * human.fps)), min(int(end * human.fps) + 1, frames))
-    for start, end, text in labels.trials
-  ]
   if labels.trials:
     times = np.arange(frames) / human.fps
-    reset = ~np.any([(times >= start) & (times <= end) for start, end, _ in labels.trials], axis=0)
+    reset = np.ones(frames, dtype=bool)
+    for start, end, text in labels.trials:
+      a, b = times.searchsorted(start), times.searchsorted(end, side="right")
+      spans.append(("trial", "", text, a, b))
+      reset[a:b] = False
     spans += [("reset", "", "", a, b) for a, b in runs(reset)]
   rows = []
   for index, (kind, reason, text, a, b) in enumerate(sorted(spans, key=lambda span: (span[3], span[0]))):

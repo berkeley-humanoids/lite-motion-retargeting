@@ -3,8 +3,12 @@
 import json
 import struct
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from scipy.spatial.transform import Rotation
 
 from lite_motion_retargeting.human import matrices
@@ -114,3 +118,53 @@ def test_the_leg_reaches_its_ik_target_with_the_knee_forward(tmp_path: Path):
   for a, b in (("leg_l", "knee_l"), ("knee_l", "ankle_l")):
     length = np.linalg.norm(human.pos[0, index[a]] - human.pos[0, index[b]])
     assert abs(length - np.linalg.norm(human.rest_pos[index[a]] - human.rest_pos[index[b]])) < 1e-9
+
+
+@given(st.tuples(*(st.integers(-100, 100) for _ in range(3))).filter(any))
+def test_half_turn_aligns_opposites(direction):
+  u = np.array([direction], dtype=float)
+  turn = mmd._align(u, -u)
+  np.testing.assert_allclose(turn[0] @ u[0], -u[0], atol=1e-12)
+  np.testing.assert_allclose(np.linalg.det(turn), 1)
+
+
+@settings(max_examples=24, deadline=None)
+@given(st.integers(1, 15), st.integers(-180, 180), st.integers(1, 90), st.sampled_from([30, 60]))
+def test_pv_cut_stays_in_base_and_straight_legs_reach(frame, yaw, distance, fps):
+  with TemporaryDirectory() as folder:
+    root = Path(folder)
+    write_character(root / mmd.CHARACTER)
+    path = root / "dance.vmd"
+    path.with_suffix(".json").write_text('{"fps": %d}' % fps)
+    identity = (0, 0, 0, 1)
+    keys = [("センター", 0, (0, 1, 0), identity), ("全ての親", 0, (0, 0, 0), identity)]
+    keys += [("全ての親", frame, (x, 0, 0), mmd_rotation("y", yaw)) for x in (0, distance)]
+    write_vmd(path, keys)
+    take = mmd.read_take(path, root)
+    assert take.base.fps == take.human.fps == fps
+    np.testing.assert_allclose(take.base.channels["translations"][-1, 0], distance, rtol=1e-12)
+    for side in ("l", "r"):
+      ankle = take.human.names.index(f"ankle_{side}")
+      np.testing.assert_allclose(take.human.pos[:, ankle] - take.human.rest_pos[ankle], 0, atol=1e-8)
+    np.testing.assert_allclose(np.diff(take.human.pos, axis=0), 0, atol=1e-10)
+    np.testing.assert_allclose(np.diff(take.human.quat, axis=0), 0, atol=1e-10)
+
+
+@given(st.lists(st.tuples(st.integers(0, 15), st.booleans()), min_size=1, max_size=24))
+def test_ik_state_follows_latest_key_even_if_unsorted(keys):
+  times, states = map(np.array, zip(*keys))
+  vmd = mmd.Vmd("dance", {}, {"左足ＩＫ": (times, states)}, 16)
+  actual = mmd._ik_on(vmd, 16)["leg_ik_l"]
+  expected = np.ones(16, dtype=bool)
+  for frame, enabled in sorted(keys, key=lambda pair: pair[0]):
+    expected[frame:] = enabled
+  np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("fps", [0, -1, "NaN", "Infinity"])
+def test_invalid_mmd_rate_fails_before_character_loading(tmp_path, fps):
+  path = tmp_path / "dance.vmd"
+  write_vmd(path, [("センター", 0, (0, 0, 0), (0, 0, 0, 1))])
+  path.with_suffix(".json").write_text('{"fps": "%s"}' % fps)
+  with pytest.raises(ValueError, match="fps"):
+    mmd.read_take(path, tmp_path)

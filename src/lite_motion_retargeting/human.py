@@ -212,6 +212,11 @@ def fill_gaps(rotations: np.ndarray, positions: np.ndarray, gap: np.ndarray) -> 
     return
   frames = np.arange(len(gap))
   known = frames[~gap]
+  if not len(known):
+    raise ValueError("cannot fill a take without a known pose")
+  if len(known) == 1:
+    rotations[gap], positions[gap] = rotations[known], positions[known]
+    return
   times = frames[gap].clip(known[0], known[-1])
   for joint in range(rotations.shape[1]):
     rotations[gap, joint] = Slerp(known, Rotation.from_matrix(rotations[~gap, joint]))(times).as_matrix()
@@ -235,138 +240,31 @@ def rest_positions(parents: np.ndarray, offsets: np.ndarray, rest_rotation: np.n
 # The joint of each skeleton family at each of the 19 bodies of omniroto's body19 reader (`roto.omni.body19.BODIES`).
 # A body19 body is the frame at a joint that turns with the segment below it: `left_knee` sits at the knee and turns
 # with the shin.
-BODY19: dict[str, dict[str, str]] = {
-  "lafan1": {
-    "pelvis": "Hips",
-    "left_hip": "LeftUpLeg",
-    "left_knee": "LeftLeg",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToe",
-    "right_hip": "RightUpLeg",
-    "right_knee": "RightLeg",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToe",
-    "waist": "Spine",
-    "chest": "Spine2",
-    "neck": "Neck",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  "soma": {
-    "pelvis": "Hips",
-    "left_hip": "LeftLeg",
-    "left_knee": "LeftShin",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToeBase",
-    "right_hip": "RightLeg",
-    "right_knee": "RightShin",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToeBase",
-    "waist": "Spine1",
-    "chest": "Chest",
-    "neck": "Neck1",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  "nokov": {
-    "pelvis": "Hips",
-    "left_hip": "LeftUpLeg",
-    "left_knee": "LeftLeg",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToeBase",
-    "right_hip": "RightUpLeg",
-    "right_knee": "RightLeg",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToeBase",
-    "waist": "Spine",
-    "chest": "Spine3",
-    "neck": "Neck",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  # The HiPHI clavicles hang from Spine4, and Neck1 turns with the neck.
-  "hiphi": {
-    "pelvis": "Hips",
-    "left_hip": "LeftUpLeg",
-    "left_knee": "LeftLeg",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToeBase",
-    "right_hip": "RightUpLeg",
-    "right_knee": "RightLeg",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToeBase",
-    "waist": "Spine",
-    "chest": "Spine4",
-    "neck": "Neck",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  # The SMPL-X `left_foot` is the ball of the foot, and `left_ankle` the ankle.
-  "smplx": {
-    "pelvis": "pelvis",
-    "left_hip": "left_hip",
-    "left_knee": "left_knee",
-    "left_foot": "left_ankle",
-    "left_toe": "left_foot",
-    "right_hip": "right_hip",
-    "right_knee": "right_knee",
-    "right_foot": "right_ankle",
-    "right_toe": "right_foot",
-    "waist": "spine1",
-    "chest": "spine3",
-    "neck": "neck",
-    "head": "head",
-    "left_shoulder": "left_shoulder",
-    "left_elbow": "left_elbow",
-    "left_hand": "left_wrist",
-    "right_shoulder": "right_shoulder",
-    "right_elbow": "right_elbow",
-    "right_hand": "right_wrist",
-  },
-  # An MMD twist bone sits on the joint that it turns about, so the twist bones carry the turn of the arm about its
-  # axis: `arm_twist` at the shoulder and `wrist_twist` at the elbow.
-  "mmd": {
-    "pelvis": "lower_body",
-    "left_hip": "leg_l",
-    "left_knee": "knee_l",
-    "left_foot": "ankle_l",
-    "left_toe": "toe_l",
-    "right_hip": "leg_r",
-    "right_knee": "knee_r",
-    "right_foot": "ankle_r",
-    "right_toe": "toe_r",
-    "waist": "upper_body",
-    "chest": "upper_body2",
-    "neck": "neck",
-    "head": "head",
-    "left_shoulder": "arm_twist_l",
-    "left_elbow": "wrist_twist_l",
-    "left_hand": "wrist_l",
-    "right_shoulder": "arm_twist_r",
-    "right_elbow": "wrist_twist_r",
-    "right_hand": "wrist_r",
-  },
+# SMPL-X calls the ball of the foot "foot". MMD twists carry the shoulder and elbow rotations.
+# Keep each source beside its peers so left/right and source-specific differences can be checked in one row.
+_SKELETONS = ("lafan1", "soma", "nokov", "hiphi", "smplx", "mmd")
+_JOINTS = {
+  "pelvis": ("Hips", "Hips", "Hips", "Hips", "pelvis", "lower_body"),
+  "left_hip": ("LeftUpLeg", "LeftLeg", "LeftUpLeg", "LeftUpLeg", "left_hip", "leg_l"),
+  "left_knee": ("LeftLeg", "LeftShin", "LeftLeg", "LeftLeg", "left_knee", "knee_l"),
+  "left_foot": ("LeftFoot", "LeftFoot", "LeftFoot", "LeftFoot", "left_ankle", "ankle_l"),
+  "left_toe": ("LeftToe", "LeftToeBase", "LeftToeBase", "LeftToeBase", "left_foot", "toe_l"),
+  "right_hip": ("RightUpLeg", "RightLeg", "RightUpLeg", "RightUpLeg", "right_hip", "leg_r"),
+  "right_knee": ("RightLeg", "RightShin", "RightLeg", "RightLeg", "right_knee", "knee_r"),
+  "right_foot": ("RightFoot", "RightFoot", "RightFoot", "RightFoot", "right_ankle", "ankle_r"),
+  "right_toe": ("RightToe", "RightToeBase", "RightToeBase", "RightToeBase", "right_foot", "toe_r"),
+  "waist": ("Spine", "Spine1", "Spine", "Spine", "spine1", "upper_body"),
+  "chest": ("Spine2", "Chest", "Spine3", "Spine4", "spine3", "upper_body2"),
+  "neck": ("Neck", "Neck1", "Neck", "Neck", "neck", "neck"),
+  "head": ("Head", "Head", "Head", "Head", "head", "head"),
+  "left_shoulder": ("LeftArm", "LeftArm", "LeftArm", "LeftArm", "left_shoulder", "arm_twist_l"),
+  "left_elbow": ("LeftForeArm", "LeftForeArm", "LeftForeArm", "LeftForeArm", "left_elbow", "wrist_twist_l"),
+  "left_hand": ("LeftHand", "LeftHand", "LeftHand", "LeftHand", "left_wrist", "wrist_l"),
+  "right_shoulder": ("RightArm", "RightArm", "RightArm", "RightArm", "right_shoulder", "arm_twist_r"),
+  "right_elbow": ("RightForeArm", "RightForeArm", "RightForeArm", "RightForeArm", "right_elbow", "wrist_twist_r"),
+  "right_hand": ("RightHand", "RightHand", "RightHand", "RightHand", "right_wrist", "wrist_r"),
 }
+BODY19 = {name: {body: joints[i] for body, joints in _JOINTS.items()} for i, name in enumerate(_SKELETONS)}
 # The joint of a body when the skeleton lacks the joint of BODY19. Some HiPHI takes have a short spine, Spine and
 # Spine1, and their clavicles hang from Spine1.
 BODY19_FALLBACK: dict[str, dict[str, str]] = {"hiphi": {"chest": "Spine1"}}

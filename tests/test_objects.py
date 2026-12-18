@@ -1,6 +1,8 @@
 """The object repair rebuilds a carry that the tracker did not see, and says so when nothing explains a move."""
 
 import numpy as np
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from lite_motion_retargeting.human import Human, Objects
 from lite_motion_retargeting.objects import LOST, PINNED, RESTING, TRACKED, repair_objects
@@ -42,8 +44,13 @@ def carry(reach: float) -> tuple[Human, Objects, np.ndarray]:
   return human, objects, box
 
 
-def test_a_hidden_carry_rides_the_hands():
+@given(st.integers(-10, 10))
+@settings(max_examples=12, deadline=None)
+def test_a_hidden_carry_rides_the_hands(shift):
   human, objects, box = carry(reach=0.0)
+  human.pos[..., 1] += shift
+  objects.pos[..., 1] += shift
+  box[:, 1] += shift
   repaired = repair_objects(objects, human)
   assert np.linalg.norm(repaired.pos[0] - box, axis=1).max() < 0.02
   middle = (PICK + PUT) // 2
@@ -51,8 +58,10 @@ def test_a_hidden_carry_rides_the_hands():
   assert repaired.held_by[0, middle] == 3 and not repaired.held_by[0, HIDDEN.start]
 
 
-def test_a_move_out_of_reach_is_lost():
-  human, objects, _ = carry(reach=1.0)
+@given(st.floats(1, 3))
+@settings(max_examples=12, deadline=None)
+def test_a_move_out_of_reach_is_lost(reach):
+  human, objects, _ = carry(reach=reach)
   repaired = repair_objects(objects, human)
   assert (repaired.state[0, HIDDEN] == LOST).all()
   assert not repaired.held_by.any()

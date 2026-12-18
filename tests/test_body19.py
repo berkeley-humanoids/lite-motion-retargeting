@@ -1,6 +1,8 @@
 """The joint of each body19 body in a HiPHI skeleton, with the full and the short spine."""
 
 import numpy as np
+from hypothesis import given
+from hypothesis import strategies as st
 
 from lite_motion_retargeting.human import BODY19, Human, body19_joints
 
@@ -31,3 +33,13 @@ def test_short_spine_puts_the_chest_at_spine1():
   joints = dict(zip(BODY19["hiphi"], body19_joints(hiphi(names), BODY19["hiphi"])))
   assert names[joints["chest"]] == "Spine1"
   assert names[joints["waist"]] == "Spine"
+
+
+@given(st.permutations(["Spine", "Spine1", "Spine4", "Head"]), st.booleans())
+def test_chest_uses_the_available_hiphi_spine(names, short):
+  if short:
+    names.remove("Spine4")
+  human = hiphi(names)
+  chest, waist = body19_joints(human, ["chest", "waist"])
+  assert names[chest] == ("Spine1" if short else "Spine4")
+  assert names[waist] == "Spine"

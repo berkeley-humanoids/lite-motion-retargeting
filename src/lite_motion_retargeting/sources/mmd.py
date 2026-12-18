@@ -155,6 +155,8 @@ def read_vmd(path: Path) -> Vmd:
   for name in np.unique(names):
     keyed = rows[names == name]
     keyed = keyed[np.argsort(keyed["frame"], kind="stable")]
+    # Last key wins at a repeated frame, including the final frame.
+    keyed = keyed[np.r_[keyed["frame"][1:] != keyed["frame"][:-1], True]]
     keys[str(name)] = (keyed["frame"].astype(np.int64), keyed["pos"], keyed["quat"], keyed["curve"][:, :16])
   # Morph, camera, light and shadow keys come before the IK states, if the file has them.
   ik: dict[str, tuple[list, list]] = {}
@@ -172,6 +174,8 @@ def read_vmd(path: Path) -> Vmd:
         ik[name][1].append(bool(data[offset + 24 + 21 * k]))
       offset += 21 * states
     offset += 4
+  if not keys:
+    raise ValueError(f"{path}: no bone keys")
   last = max(int(frames[-1]) for frames, *_ in keys.values())
   return Vmd(_text(data[30:50]), keys, {k: (np.array(f), np.array(s)) for k, (f, s) in ik.items()}, last + 1)
 
@@ -269,8 +273,15 @@ def rest_pose(character: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]
 def _align(u: np.ndarray, v: np.ndarray) -> np.ndarray:
   """Return the (T, 3, 3) smallest rotations that turn the (T, 3) directions u to v."""
   axis = np.cross(u, v)
-  angle = np.arctan2(np.linalg.norm(axis, axis=1), np.einsum("ti,ti->t", u, v))
-  axis /= np.maximum(np.linalg.norm(axis, axis=1, keepdims=True), 1e-12)
+  norm = np.linalg.norm(axis, axis=1)
+  angle = np.arctan2(norm, np.einsum("ti,ti->t", u, v))
+  # Opposite directions need a half turn about any perpendicular axis.
+  opposite = (norm == 0) & (angle > 0)
+  if opposite.any():
+    basis = np.eye(3)[np.argmin(np.abs(u[opposite]), axis=1)]
+    axis[opposite] = np.cross(u[opposite], basis)
+    norm[opposite] = np.linalg.norm(axis[opposite], axis=1)
+  axis /= np.where(norm > 0, norm, 1.0)[:, None]
   return Rotation.from_rotvec(axis * angle[:, None]).as_matrix()
 
 
@@ -319,10 +330,12 @@ def solve_legs(local: np.ndarray, shift: np.ndarray, apose: np.ndarray, on: dict
   to 足ＩＫ. The thigh turns by the smallest rotation that points the leg at it, and the ankle by the smallest rotation
   that points the toe at つま先ＩＫ.
   """
+  # Both legs depend only on the trunk and independent targets. Solve both knees
+  # before refreshing ankle positions for the two toe constraints.
+  world, pos = forward(local, shift, apose)
   for side in ("l", "r"):
-    leg, knee, ankle, toe = (NAMES.index(f"{bone}_{side}") for bone in ("leg", "knee", "ankle", "toe"))
-    target, toe_target = NAMES.index(f"leg_ik_{side}"), NAMES.index(f"toe_ik_{side}")
-    world, pos = forward(local, shift, apose)
+    leg, knee, ankle = (NAMES.index(f"{bone}_{side}") for bone in ("leg", "knee", "ankle"))
+    target = NAMES.index(f"leg_ik_{side}")
     use = on[f"leg_ik_{side}"]
     a, b = apose[knee] - apose[leg], apose[ankle] - apose[knee]
     axis = np.array([0.0, 1.0, 0.0])
@@ -339,7 +352,9 @@ def solve_legs(local: np.ndarray, shift: np.ndarray, apose: np.ndarray, on: dict
     parent = world[:, NAMES.index(f"waist_cancel_{side}")]
     local[use, leg] = (np.swapaxes(parent, 1, 2) @ turn @ thigh)[use]
     local[use, knee] = hinge[use]
-    world, pos = forward(local, shift, apose)
+  world, pos = forward(local, shift, apose)
+  for side in ("l", "r"):
+    knee, ankle, toe, toe_target = (NAMES.index(f"{bone}_{side}") for bone in ("knee", "ankle", "toe", "toe_ik"))
     use = on[f"toe_ik_{side}"]
     foot = world[:, knee] @ local[:, ankle]
     turn = _align(np.einsum("tij,j->ti", foot, apose[toe] - apose[ankle]), pos[:, toe_target] - pos[:, ankle])
@@ -352,6 +367,8 @@ def _ik_on(vmd: Vmd, frames: int) -> dict[str, np.ndarray]:
   for side, jp in (("l", "左"), ("r", "右")):
     for name, vmd_name in (("leg_ik", "足ＩＫ"), ("toe_ik", "つま先ＩＫ")):
       keyed, state = vmd.ik.get(jp + vmd_name, (np.zeros(1, dtype=int), np.ones(1, dtype=bool)))
+      order = np.argsort(keyed, kind="stable")
+      keyed, state = keyed[order], state[order]
       last = np.searchsorted(keyed, np.arange(frames), side="right") - 1
       states[f"{name}_{side}"] = np.where(last >= 0, state[np.maximum(last, 0)], True)
   return states
@@ -393,6 +410,8 @@ def labels(facts: dict, segment: str, model: str) -> Labels:
 def read_take(path: Path, root: Path) -> Take:
   vmd, facts = read_vmd(path), read_facts(path)
   fps = float(facts.get("fps", FPS))
+  if not np.isfinite(fps) or fps <= 0:
+    raise ValueError(f"{path}: fps must be positive and finite")
   tpose, apose = rest_pose(_character(root / CHARACTER))
   frames = np.arange(vmd.frames)
   keyed = [vmd_name for _, vmd_name, _, _ in BONES if vmd_name in vmd.keys]

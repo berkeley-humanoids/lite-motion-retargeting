@@ -5,8 +5,11 @@ import subprocess
 import sys
 
 import rerun as rr
+from hypothesis import given
+from hypothesis import strategies as st
 from rerun.catalog import CatalogClient
 
+from lite_motion_retargeting.proxy import segment_id
 from lite_motion_retargeting.recording import open_recording
 
 
@@ -32,3 +35,17 @@ def test_open_registers_layers(tmp_path):
         assert {"/base", "/viz"} <= entities
     finally:
       server.kill()
+
+
+@given(st.integers(1, 2048))
+def test_manifest_lengths_cross_varint_boundaries(size):
+  def field(payload):
+    n = len(payload)
+    prefix = bytearray([10])
+    while n >= 128:
+      prefix.append(128 | (n & 127))
+      n >>= 7
+    return prefix + bytes([n]) + payload
+
+  name = "a" * size
+  assert segment_id(bytes(field(field(name.encode())))) == name

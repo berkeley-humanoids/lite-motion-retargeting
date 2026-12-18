@@ -54,14 +54,16 @@ from .objects import LOST
 from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timelines
 from .spans import SHORT_GAP, longer
 
-REPOSITORY = Path(__file__).resolve().parents[2]
-ROBOT = REPOSITORY / "assets" / "lite_pro"
+PACKAGE = Path(__file__).resolve().parent
+# Wheels carry the robot next to the modules. Editable installs use the checkout.
+PACKAGED = (PACKAGE / "assets" / "lite_pro").is_dir()
+ROBOT = (PACKAGE if PACKAGED else PACKAGE.parents[1]) / "assets" / "lite_pro"
 # m. The stature of a human of the size of Lite Pro. It is set by hand and tuned on the retargeting results, because
 # the robot proportions are not human: the head is larger, and the legs are long for the torso.
 ROBOT_STATURE = 1.42
 # omniroto's reference SOMA rig (md5 b4d94b89), from `roto.datasets.soma.prepare`. It holds the SEED SOMA shapes,
 # so it stays out of git.
-SOMA_RIG = REPOSITORY / ".cache" / "soma_rig.npz"
+SOMA_RIG = (Path.cwd() if PACKAGED else PACKAGE.parents[1]) / ".cache" / "soma_rig.npz"
 # Sources whose segments solve with the object terms of OmniRoto, with or without objects in a span.
 OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
 # Sources whose robot motion keeps the clock of the human: a dance stays in time with its music.

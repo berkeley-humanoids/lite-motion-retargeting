@@ -21,7 +21,7 @@ from huggingface_hub import snapshot_download
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy.spatial.transform import Rotation
 
-from ..human import Human, Labels, Objects, Take, fill_gaps, matrices, rest_positions, wxyz
+from ..human import Human, Labels, Objects, Take, fill_gaps, matrices, rest_positions, runs, wxyz
 from .bvh import Bvh, bvh_base, forward_kinematics, read_bvh
 from .wrist_roll import ERRORS, roll_errors, undo
 
@@ -86,17 +86,14 @@ def _bvh(path: Path) -> Bvh:
     raise ValueError(f"{path.parent}: skeleton.npz and the BVH name different joints")
   bvh.offsets = skeleton["offsets_m"].astype(np.float64)
   bvh.frame_time = 1.0 / rate
-  solved = bvh.values.any(axis=1)
-  edges = np.flatnonzero(np.diff(np.r_[0, solved.astype(np.int8), 0]))
-  solved_runs = list(zip(edges[::2], edges[1::2]))
-  while solved_runs and solved_runs[0][1] - solved_runs[0][0] < STRAY_RUN * rate:
-    solved[slice(*solved_runs.pop(0))] = False
-  while solved_runs and solved_runs[-1][1] - solved_runs[-1][0] < STRAY_RUN * rate:
-    solved[slice(*solved_runs.pop())] = False
-  if solved[0]:
-    solved[: round(WARM_UP * rate)] = False
-  if not solved.any():
+  solved = np.isfinite(bvh.values).all(axis=1) & bvh.values.any(axis=1)
+  reliable = [(a, b) for a, b in runs(solved) if b - a >= STRAY_RUN * rate]
+  if not reliable:
     raise ValueError(f"{path.parent.name}: no run of solved frames is {STRAY_RUN} s long")
+  # Only trim the two ends. Short interior solves still anchor gap interpolation.
+  start = reliable[0][0] or round(WARM_UP * rate)
+  solved[:start] = False
+  solved[reliable[-1][1] :] = False
   bvh.values = bvh.values.copy()
   bvh.values[~solved] = np.nan
   return bvh

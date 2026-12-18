@@ -1,5 +1,3 @@
-"""Source trimming and partial rebuilds preserve valid data."""
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 

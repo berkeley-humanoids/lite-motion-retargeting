@@ -1,18 +1,13 @@
-"""A gRPC proxy in front of a Rerun catalog server. It registers the layers of a segment when a viewer opens it."""
-
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import grpc
 
-# The viewer sends this request, with the segment id, when it opens a segment.
 OPEN_SEGMENT = "/rerun.cloud.v1alpha1.RerunCloudService/GetRrdManifest"
 UNLIMITED = [("grpc.max_receive_message_length", -1), ("grpc.max_send_message_length", -1)]
-# gRPC sets these headers itself.
 OWN_HEADERS = ("user-agent", "te", "content-type", "grpc-")
 
 
 def segment_id(request: bytes) -> str:
-  """Return the segment id of a GetRrdManifest request: field 1 of field 1, each a tag, a length, and the content."""
   for _ in range(2):
     if request[:1] != b"\n":
       raise ValueError("the request has no segment id")
@@ -25,8 +20,6 @@ def segment_id(request: bytes) -> str:
 
 
 class Proxy(grpc.GenericRpcHandler):
-  """Forward every call to the server at `address`. Await `register(entry id, segment id)` before a segment opens."""
-
   def __init__(self, address: str, register: Callable[[str, str], Awaitable[None]]) -> None:
     self.channel = grpc.aio.insecure_channel(address, options=UNLIMITED)
     self.register = register
@@ -56,7 +49,6 @@ class Proxy(grpc.GenericRpcHandler):
 
 
 async def run(port: int, address: str, register: Callable[[str, str], Awaitable[None]]) -> None:
-  """Serve the proxy on 127.0.0.1:`port` until the process ends."""
   server = grpc.aio.server(options=[*UNLIMITED, ("grpc.so_reuseport", 0)])
   server.add_generic_rpc_handlers((Proxy(address, register),))
   server.add_insecure_port(f"127.0.0.1:{port}")

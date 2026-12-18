@@ -1,5 +1,3 @@
-"""The solver and viewer agree on the moving robot geometry."""
-
 import mujoco
 import numpy as np
 import pytest

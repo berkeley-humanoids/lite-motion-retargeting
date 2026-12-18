@@ -1,5 +1,3 @@
-"""A kept span runs through the trials and the resets, which have their own rows."""
-
 import numpy as np
 
 from lite_motion_retargeting.human import Human, Labels

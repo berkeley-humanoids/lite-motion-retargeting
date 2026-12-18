@@ -1,5 +1,3 @@
-"""The object repair rebuilds a carry that the tracker did not see, and says so when nothing explains a move."""
-
 import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -14,10 +12,6 @@ HIDDEN = slice(150, 450)
 
 
 def carry(reach: float) -> tuple[Human, Objects, np.ndarray]:
-  """Return two hands that carry a box 1 m to the side in [PICK, PUT), with the box hidden in HIDDEN.
-
-  The hands stop `reach` m short of the box before the pick up, so they touch it only if `reach` is 0.
-  """
   side = np.interp(np.arange(FRAMES), [PICK, PUT], [0.0, 1.0])
   away = np.interp(np.arange(FRAMES), [PICK - 60, PICK, PUT, PUT + 60], [0.6, 0.0, 0.0, 0.6]) + reach
   box = np.column_stack([np.full(FRAMES, 0.5), side, np.ones(FRAMES)])

@@ -1,5 +1,3 @@
-"""The human sampled at the robot frames: exact at the source frames, smooth between them, and on the 50 Hz steps."""
-
 import numpy as np
 import pytest
 from hypothesis import given
@@ -16,7 +14,6 @@ PARENTS = np.array([-1, 0, 1])
 
 
 def pose(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-  """Return the world rotations and positions of a three-joint chain whose joints and root accelerate."""
   local = [
     Rotation.from_rotvec(np.outer(0.8 * t + 1.5 * t**2, [0.0, 0.0, 1.0])),
     Rotation.from_rotvec(np.outer(2.0 * t**2, [1.0, 0.0, 0.0])),
@@ -58,7 +55,6 @@ def test_sample_follows_accelerating_joints_between_frames():
   frames = np.linspace(10.0, 50.0, 97)
   rotation, pos = sample(human, 0, 61, frames, [0, 1, 2])
   truth_rotation, truth_pos = pose(frames / FPS_SOURCE)
-  # Linear interpolation of the positions is 3 mm off.
   assert np.abs(pos - truth_pos).max() < 1e-5
   angle = Rotation.from_matrix((np.swapaxes(rotation, -1, -2) @ truth_rotation).reshape(-1, 3, 3)).magnitude()
   assert angle.max() < 1e-5

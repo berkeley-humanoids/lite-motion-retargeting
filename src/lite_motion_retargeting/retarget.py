@@ -1,34 +1,3 @@
-"""The bridge from the human layer to omniroto, and the robot layer that it fills: `lite_pro`, named after the robot.
-
-omniroto retargets a human to a robot by the surface of the SOMA body: it skins the SOMA template mesh with the
-human pose, takes target points and normals on it, and solves the whole trajectory for the robot pose that matches
-them (`roto.solve`), or that also keeps the robot in contact with the objects and off them (`roto.omni.solve`).
-
-The bridge reads only the human layer, and feeds omniroto in one of two ways:
-
-- `soma` skeleton (BONES-SEED, SOMA Uniform): the local rotations of the 78 SOMA joints, as `roto.datasets.soma`
-  reads them from a BVH file. Thus a SEED segment solves as omniroto solves the BVH file itself.
-- any other skeleton: the 19 bodies of `roto.omni.body19`, with rest-normalized rotations, and the objects.
-
-A source of scale s plays at sqrt(s) of its speed on the robot (`roto.datasets.timing`, the time rule of a pendulum).
-So a robot frame has a robot time, and the human time of the pose it copies: `robot time = time_scale * human time`,
-with `time_scale = sqrt(s)`, everywhere in a segment. A source of REAL_TIME_SOURCES keeps the clock of the human,
-`time_scale = 1`, so that a dance stays in time with its music. The `time` timeline of each layer runs on the clock
-of that layer: human time in the base and human layers, robot time in the robot layers.
-
-The robot frames sit on the 50 Hz steps of robot time, the clock of System 0: frame `step` is at robot time
-`step / 50` s, from robot time 0 of the segment. The bridge samples the human at the human time of each step,
-`step / (50 time_scale)`, with the splines of `human.sample`, and omniroto solves those frames at 50 Hz. Its weights and
-velocity bounds scale with the frame rate.
-
-The robot world is the human world scaled by s about the origin, with the floor that omniroto estimates for the span
-moved to z = 0: a human point p maps to `s * (p - [0, 0, floor])`.
-
-omniroto's scale s is the robot height over the human height (`roto.datasets.soma.bound_rig`). The robot height of the
-binding is the height of the CAD, and the head of Lite Pro is larger than a human head. So `load_robot` sets the robot
-height to `ROBOT_STATURE`.
-"""
-
 import importlib.metadata
 import json
 import tempfile
@@ -55,43 +24,19 @@ from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timeline
 from .spans import SHORT_GAP, longer
 
 PACKAGE = Path(__file__).resolve().parent
-# Wheels carry the robot next to the modules. Editable installs use the checkout.
 PACKAGED = (PACKAGE / "assets" / "lite_pro").is_dir()
 ROBOT = (PACKAGE if PACKAGED else PACKAGE.parents[1]) / "assets" / "lite_pro"
-# m. The stature of a human of the size of Lite Pro. It is set by hand and tuned on the retargeting results, because
-# the robot proportions are not human: the head is larger, and the legs are long for the torso.
 ROBOT_STATURE = 1.42
-# omniroto's reference SOMA rig (md5 b4d94b89), from `roto.datasets.soma.prepare`. It holds the SEED SOMA shapes,
-# so it stays out of git.
 SOMA_RIG = (Path.cwd() if PACKAGED else PACKAGE.parents[1]) / ".cache" / "soma_rig.npz"
-# Sources whose segments solve with the object terms of OmniRoto, with or without objects in a span.
 OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
-# Sources whose robot motion keeps the clock of the human: a dance stays in time with its music.
 REAL_TIME_SOURCES = ("mmd_motions",)
-# omniroto's iteration cap in OmniRoto mode. Its default, 30, stops some solves with objects before they converge, with
-# bodies up to 16 cm from the converged pose. On the HiPHI and OMOMO pilots, 100 gives the result of 300 on 9 of the
-# 10 spans that stop at 30.
 OMNI_MAX_ITER = 100
-# m. An object that is lost for more than SHORT_GAP stands this far below its blended pose, so that nothing touches it.
 PARKED = 10.0
-# Hz. The rate of the robot frames: the step rate of System 0.
 FPS = 50
 
 
 @dataclass
 class Solution:
-  """The robot motion of one kept span, on the 50 Hz steps of the robot clock.
-
-  Attributes:
-    start: Human time of the first robot frame, s.
-    scale: Robot size over human size.
-    time_scale: Robot time over human time.
-    floor: Height of the floor that omniroto estimates for the span, in the human world, m.
-    qpos: (T, nq) root position, root rotation (wxyz), hinges in model order.
-    objects: Names of the objects that the solve used.
-    info: Solver facts and QA record.
-  """
-
   start: float
   scale: float
   time_scale: float
@@ -101,46 +46,31 @@ class Solution:
   info: dict
 
   def steps(self) -> np.ndarray:
-    """Return the 50 Hz step of each frame."""
     return round(self.time_scale * self.start * FPS) + np.arange(len(self.qpos))
 
   def times(self) -> tuple[np.ndarray, np.ndarray]:
-    """Return the human time and the robot time of each frame, s."""
     robot_time = self.steps() / FPS
     return robot_time / self.time_scale, robot_time
 
 
 def load_robot() -> Robot:
-  """Load the omniroto asset of the robot, with the robot height `ROBOT_STATURE`."""
   robot = roto.load_robot(ROBOT)
   return replace(robot, soma={**robot.soma, "robot_height": np.float64(ROBOT_STATURE)})
 
 
 def omniroto_version() -> dict:
-  """Return the version of omniroto and the git commit it was installed from."""
   distribution = importlib.metadata.distribution("roto-motion")
   url = json.loads(distribution.read_text("direct_url.json") or "{}")
   return {"version": distribution.version, "commit": url.get("vcs_info", {}).get("commit_id", "")}
 
 
 def robot_steps(start: float, end: float, time_scale: float) -> np.ndarray:
-  """Return the 50 Hz steps whose human time is in [start, end] s, for robot time `time_scale` times human time."""
   return np.arange(np.ceil(time_scale * start * FPS - 1e-9), np.floor(time_scale * end * FPS + 1e-9) + 1).astype(
     np.int64
   )
 
 
 def soma_clip(names: list[str], rotation: np.ndarray, pos: np.ndarray, robot: Robot) -> Clip:
-  """Return the omniroto clip of a SOMA human at the robot frames, as `roto.datasets.soma.load_clip` reads a BVH file.
-
-  Args:
-    names: The body names of the human.
-    rotation: (F, J, 3, 3) world rotations of the bodies at the robot frames.
-    pos: (F, J, 3) world positions.
-
-  The local rotation of a joint is the inverse world rotation of its parent times its own. omniroto keeps the Root
-  joint and the fingers at their rest rotation, and puts the Hips at its position channels, in the frame of the Root.
-  """
   soma = soma_reader.bound_rig(robot, SOMA_RIG)
   public = soma["public_joint_names"].tolist()
   order = [names.index(name) for name in public]
@@ -183,15 +113,7 @@ def body19_clip(
   robot: Robot,
   meshes: dict[str, Path],
 ) -> roto.omni.ObjectClip:
-  """Return the omniroto clip of a human by its 19 bodies at the fractional source frames `frames`, with the objects.
-
-  The clip file holds the samples at FPS sqrt(s) frames per second, so body19 reads each sample as one robot frame at
-  FPS. An object goes into the clip if it has a placed mesh and a pose in every frame of [lo, hi). Its pose takes the
-  splines of a root body: a cubic spline of its position and a rotation spline. A lost object stands PARKED below.
-  `holds` of an object tells omniroto which hand holds it in each robot frame.
-  """
   rotation, pos = sample(human, lo, hi, frames, joints)
-  # body19 takes rest-normalized rotations: the identity in the T-pose.
   rest = matrices(human.rest_quat[joints])
   quat = Rotation.from_matrix((rotation @ np.swapaxes(rest, -1, -2)).reshape(-1, 3, 3)).as_quat()[:, [3, 0, 1, 2]]
   arrays = {
@@ -203,7 +125,9 @@ def body19_clip(
   }
   if objects is not None:
     known, count, nearest = np.arange(lo, hi), len(objects.names), np.round(frames).astype(int)
-    keep = ~np.isnan(objects.quat[:, lo:hi]).any(axis=(1, 2)) & ~np.isnan(objects.box_center).any(axis=1)
+    tracked = np.isfinite(objects.quat[:, lo:hi]).all(axis=(1, 2))
+    placed = np.isfinite(objects.box_center).all(axis=1)
+    keep = tracked & placed & np.isin(objects.types, list(meshes))
     obj_pos, obj_quat = np.zeros((count, len(frames), 3)), np.tile([1.0, 0.0, 0.0, 0.0], (count, len(frames), 1))
     for index in np.flatnonzero(keep):
       obj_pos[index] = CubicSpline(known, objects.pos[index, lo:hi].astype(np.float64))(frames)
@@ -220,14 +144,12 @@ def body19_clip(
       "obj_valid": np.repeat(keep[:, None], len(frames), axis=1),
       "obj_scale": np.broadcast_to(size[:, None], (count, len(frames))),
     }
-  # body19 reads a file: write the samples to a temporary one.
   with tempfile.TemporaryDirectory() as folder:
     path = Path(folder) / "span.npz"
     np.savez(path, **arrays)
     clip = body19.load_clip(path, robot, SOMA_RIG, meshes=meshes, out_fps=FPS)
   hands = [kin.load_model(robot.model_path).body(f"{side}_hand").id for side in ("left", "right")]
   for scene_object in clip.objects:
-    # body19 names an object `<index>_<name>`. Bit 1 of `held_by` is the left hand, and bit 2 the right hand.
     held = objects.held_by[int(scene_object.name.split("_", 1)[0]), nearest]
     scene_object.holds = {hand: (held & bit > 0).astype(np.float64) for hand, bit in zip(hands, (1, 2))}
   if len(clip.source.targets) != len(frames):
@@ -238,7 +160,6 @@ def body19_clip(
 def solve_span(
   human: Human, objects: Objects | None, start: float, end: float, source: str, robot: Robot, meshes: dict[str, Path]
 ) -> Solution:
-  """Solve the robot motion of the span from `start` to `end` (inclusive), source seconds."""
   begin = clock.perf_counter()
   lo, hi = round(start * human.fps), round(end * human.fps) + 1
   omni = source in OMNI_SOURCES
@@ -262,7 +183,6 @@ def solve_span(
     if omni
     else roto.solve(problem, roto.SqpConfig())
   )
-  # clip_qa reads the floor and scale of the clip from the solver info, as `roto.retarget.clip.solve_clip` gives it.
   info.update(clip.info)
   model = kin.load_model(robot.model_path)
   qa = clip_qa(qpos, info, clip.source, model, clip_robot(clip, robot).slots, clip.ground)
@@ -278,7 +198,6 @@ def solve_span(
     "qa": qa,
     "assets": versions(robot, clip.files)["assets"],
   }
-  # body19 names an object `<index>_<name>`.
   names = [scene_object.name.split("_", 1)[1] for scene_object in getattr(clip, "objects", ())]
   return Solution(
     start=step[0] / (FPS * time_scale),
@@ -292,13 +211,11 @@ def solve_span(
 
 
 def joint_names(robot: Robot) -> list[str]:
-  """Return the hinge joints of the robot, in qpos order after the root."""
   model = kin.load_model(robot.model_path)
   return [model.joint(j).name for j in range(1, model.njnt)]
 
 
 def write_robot(stream: rr.RecordingStream, names: list[str], solutions: list[Solution]) -> None:
-  """Write the robot motion of each kept span: the root, the joints, and the facts of each span."""
   stream.log(f"/{ROBOT_LAYER}/info", rr.AnyValues(joint_names=names), static=True)
   stream.log(
     f"/{ROBOT_LAYER}/spans",
@@ -306,7 +223,6 @@ def write_robot(stream: rr.RecordingStream, names: list[str], solutions: list[So
       start_s=[solution.start for solution in solutions],
       frames=[len(solution.qpos) for solution in solutions],
       floor_m=[solution.floor for solution in solutions],
-      # Rerun fixes the type of an AnyValues name for the process, and the `objects` property is a count.
       object_names=[" ".join(solution.objects) for solution in solutions],
       info=[json.dumps(solution.info) for solution in solutions],
     ),
@@ -320,7 +236,6 @@ def write_robot(stream: rr.RecordingStream, names: list[str], solutions: list[So
 
 
 def read_robot(recording: Recording) -> tuple[list[str], list[Solution]]:
-  """Return the joint names and the solutions of a recording of the robot layer. A solution keeps float32 precision."""
   names = recording.static[f"/{ROBOT_LAYER}/info"]["joint_names"]
   spans = recording.static[f"/{ROBOT_LAYER}/spans"]
   root = recording.series[f"/{ROBOT_LAYER}/root"]
@@ -341,10 +256,6 @@ def read_robot(recording: Recording) -> tuple[list[str], list[Solution]]:
 
 
 def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
-  """Return the rows of `spans/lite_pro.parquet` of a segment: one per solved span, with its QA record.
-
-  The bounds are robot time, as the `time` timeline of the robot layers. The human time of each span is beside them.
-  """
   rows = []
   for index, solution in enumerate(solutions):
     human_time, robot_time = solution.times()
@@ -372,7 +283,6 @@ def span_rows(segment: str, solutions: list[Solution]) -> list[dict]:
 
 
 def retargeting_properties(solutions: list[Solution]) -> dict:
-  """Return the `retargeting` properties of a segment."""
   version = omniroto_version()
   return {
     "robot": "lite_pro",

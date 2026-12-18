@@ -1,30 +1,3 @@
-"""The System 0 layer: the motion of the lite_pro layer at 50 Hz on the robot clock, its fields, and the SuperMimic
-filter.
-
-The lite_pro layer already holds one frame per 50 Hz step, at `time = step / 50` s of robot time, where `step` counts
-50 Hz steps from robot time 0. So s0 copies its qpos and adds the fields. A gap in `step` separates two spans.
-
-The fields follow `Fluctlight/docs/s0-spec.md`:
-
-- Velocities are central differences, as mjlab's `csv_to_npz.py` computes them: `np.gradient` for the root position
-  and the joints, and the rotation from step t - 1 to step t + 1 for the angular velocity, copied at the ends. Both
-  root velocities are in the world frame.
-- Key bodies (spec §4.1): the six-point bodies, then the elbows and knees. A key body takes its position from one
-  body and its rotation from another. The rotation is that of the link frame, which lite_description puts on the
-  world axes in the A pose, the reference pose of its frames. So a key body needs no rotation offset.
-- Velocity labels (spec §4.3, §7): vx and vy in the heading frame, the yaw rate, and the pelvis height above the lower
-  sole, each averaged over ±LABEL_WINDOW inside the span.
-- Masks: `velocity_valid` where the pelvis tilts less than MAX_TILT and the averaged height is at least MIN_HEIGHT.
-  `flat_ground` where the median of the lowest body origin over ±LABEL_WINDOW is at most ELEVATED, so lying on the
-  floor counts as flat and standing on a box does not. A foot contact is a planted lowest sole point.
-
-The SuperMimic filter (arXiv 2610.28480, Appendix E) looks at the 50 Hz kinematics, with `z_min(t)` the height of the
-lowest body origin and the floor at z = 0. The paper sets its heights for the G1, whose lowest body origin is 0.035 m
-above the sole in the zero pose; that of Lite Pro is 0.065 m above. Each threshold on `z_min` is the paper's value plus
-STANCE_SHIFT, so that both robots flag the same box height and depth. The paper gives no gates for the floating-feet
-check, so those values are ours.
-"""
-
 from dataclasses import dataclass
 
 import mujoco
@@ -37,8 +10,6 @@ from .human import quat_multiply, runs
 from .recording import send_poses, send_root, send_scalars, timelines
 from .retarget import FPS, Solution
 
-# Key body: the body of its position and the body of its rotation. The elbow and the knee sit at their joint and turn
-# with the upper arm and the thigh (spec §4.1).
 KEY_BODIES = {
   "pelvis": ("pelvis", "pelvis"),
   "head": ("head", "head"),
@@ -55,55 +26,29 @@ FEET = ("left_foot", "right_foot")
 VELOCITY_LABELS = ("vx", "vy", "yaw_rate", "height")
 MASKS = ("velocity_valid", "flat_ground", "left_foot_contact", "right_foot_contact")
 
-# s. Half width of the window that averages the labels, about one stride.
 LABEL_WINDOW = 0.5
-# m. Below this averaged pelvis height, a step has no velocity label.
 MIN_HEIGHT = 0.4
-# rad. Above this pelvis tilt, a step has no velocity label.
 MAX_TILT = np.radians(30.0)
-# m/s and m. A sole point is planted below this speed and within this height of its 5th percentile in the span.
 CONTACT_SPEED = 0.2
 CONTACT_HEIGHT = 0.05
 
-# m. The lowest body origin of Lite Pro stands this much higher above its sole than that of the G1.
 STANCE_SHIFT = 0.03
-# m and s. Elevated support: the paper's 0.20 m, for 0.6 s.
 ELEVATED = 0.20 + STANCE_SHIFT
 ELEVATED_TIME = 0.6
-# m. Ground penetration: the paper's -0.12 m at any step, or -0.08 m in more than 80% of the steps.
 PENETRATION = -0.12 + STANCE_SHIFT
 SHALLOW_PENETRATION = -0.08 + STANCE_SHIFT
 SHALLOW_FRACTION = 0.8
-# m and s. Floating feet: both soles 0.02 m above the floor for 0.5 s, as in the paper.
 FLOAT_GAP = 0.02
 FLOAT_TIME = 0.5
-# Gates of the floating-feet check: the pelvis z axis against the world z axis (about 26°), the pelvis height (0.83 of
-# the 0.775 m of the zero pose), and the root speeds, m/s and rad/s.
 UPRIGHT_COS = 0.9
 STANDING_HEIGHT = 0.64
 STILL_SPEED = 0.2
 STILL_TURN = 0.5
-# The checks in the order of the paper. The first one that fails names the drop reason of a segment.
 CHECKS = ("keyword", "elevated_support", "ground_penetration", "floating_feet")
 
 
 @dataclass
 class Span:
-  """The System 0 fields of one kept span at 50 Hz. Rotations are wxyz, positions and velocities world.
-
-  Attributes:
-    step: (T,) 50 Hz step index; the robot time is `step / 50`.
-    qpos: (T, nq) root position, root rotation, hinges.
-    root_velocity: (T, 6) linear, then angular velocity of the root.
-    joint_velocity: (T, J).
-    key_pos: (T, K, 3) key-body positions, in the order of KEY_BODIES.
-    key_quat: (T, K, 4).
-    velocity_labels: (T, 4), in the order of VELOCITY_LABELS.
-    masks: (T, 4) bool, in the order of MASKS.
-    soles: (T, 2, 3) lowest point of each foot.
-    lowest: (T,) height of the lowest origin of a body with a joint.
-  """
-
   step: np.ndarray
   qpos: np.ndarray
   root_velocity: np.ndarray
@@ -117,8 +62,6 @@ class Span:
 
 
 class Kinematics:
-  """Forward kinematics of the robot model of omniroto, with the bodies and sole points that the fields need."""
-
   def __init__(self, model_path: str):
     self.model = mujoco.MjModel.from_xml_path(model_path)
     self.data = mujoco.MjData(self.model)
@@ -130,7 +73,6 @@ class Kinematics:
     self.soles = [self._sole(foot) for foot in self.foot_ids]
 
   def _sole(self, foot: int) -> np.ndarray:
-    """Return the points of the collision geoms of a foot in the body frame: the vertices of each convex mesh."""
     points = []
     for geom in range(self.model.ngeom):
       if self.model.geom_bodyid[geom] != foot or not (
@@ -146,7 +88,6 @@ class Kinematics:
     return np.concatenate(points)
 
   def run(self, qpos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return the key-body positions and rotations, the lowest point of each foot, and the lowest body origin."""
     frames = len(qpos)
     key_pos, key_quat = np.empty((frames, len(KEY_BODIES), 3)), np.empty((frames, len(KEY_BODIES), 4))
     soles, lowest = np.empty((frames, len(FEET), 3)), np.empty(frames)
@@ -163,19 +104,16 @@ class Kinematics:
 
 
 def angular_velocity(quat: np.ndarray, fps: float) -> np.ndarray:
-  """Return the (T, 3) world angular velocity of (T, 4) wxyz rotations, as mjlab's `_so3_derivative`."""
   turn = quat_multiply(quat[2:], quat[:-2] * np.array([1.0, -1.0, -1.0, -1.0]))
   turn = np.where(turn[..., :1] < 0.0, -turn, turn)
   sin_half = np.linalg.norm(turn[..., 1:], axis=-1)
   angle = 2.0 * np.arctan2(sin_half, turn[..., 0])
-  # As the turn goes to zero, angle / sin_half goes to 2.
   ratio = np.divide(angle, sin_half, out=np.full_like(angle, 2.0), where=sin_half > 1e-12)
   omega = turn[..., 1:] * (ratio * fps / 2.0)[..., None]
   return np.concatenate([omega[:1], omega, omega[-1:]])
 
 
 def window_mean(values: np.ndarray, half: int) -> np.ndarray:
-  """Return the mean of (T, N) values over ±half steps, cut at the ends."""
   total = np.concatenate([np.zeros((1, values.shape[1])), np.cumsum(values, axis=0)])
   steps = np.arange(len(values))
   lo, hi = np.maximum(steps - half, 0), np.minimum(steps + half, len(values) - 1)
@@ -235,7 +173,6 @@ def _longest_run(mask: np.ndarray) -> int:
 
 
 def feasibility(spans: list[Span]) -> dict[str, float]:
-  """Return the measurements of the SuperMimic filter over the kept spans of a segment."""
   lowest = np.concatenate([span.lowest for span in spans])
   floating = []
   for span in spans:
@@ -256,7 +193,6 @@ def feasibility(spans: list[Span]) -> dict[str, float]:
 
 
 def drop_reason(keyword_ok: bool, measured: dict[str, float]) -> str:
-  """Return the first check of CHECKS that a segment fails, or "" if it passes all."""
   failed = {
     "keyword": not keyword_ok,
     "elevated_support": measured["elevated_run_s"] >= ELEVATED_TIME,
@@ -281,7 +217,6 @@ def write_s0(stream: rr.RecordingStream, joint_names: list[str], spans: list[Spa
     static=True,
   )
 
-  # One call per entity puts all spans of the segment in one chunk, in step order. A gap in `step` ends a span.
   def joined(name: str) -> np.ndarray:
     return np.concatenate([getattr(span, name) for span in spans])
 

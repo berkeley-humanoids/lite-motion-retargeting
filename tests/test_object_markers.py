@@ -1,5 +1,3 @@
-"""The mesh pose comes back from the markers of a layout, in any order, and other markers give none."""
-
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation

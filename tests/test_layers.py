@@ -1,5 +1,3 @@
-"""The human layer and the span tables keep what they are given."""
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 

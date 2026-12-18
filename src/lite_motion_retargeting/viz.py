@@ -1,10 +1,3 @@
-"""What the viewer draws: the viz layer of a segment, the shared assets of a dataset, and its blueprint.
-
-The viz layer draws in the robot world: the robot, the human scaled into that world as a stick figure, the objects as
-boxes around their meshes (markers for an object without a mesh), and the planted soles. Its `time` is robot time, as
-in the other robot layers: one second of the human lasts `time_scale` seconds, in step with the robot.
-"""
-
 import shutil
 from pathlib import Path
 
@@ -19,10 +12,8 @@ from .retarget import ROBOT, Solution
 from .s0 import FPS, Span
 
 WORLD = "world"
-# Hz. The rate at which the viz layer draws the human and the objects.
 DRAW_FPS = 30
 ROBOT_NAME = "lite_pro"
-# The sticks of the 19 bodies of omniroto: a simpler figure than the full source skeleton.
 BODY19_STICKS = (
   ("pelvis", "left_hip"),
   ("left_hip", "left_knee"),
@@ -46,21 +37,12 @@ BODY19_STICKS = (
 
 
 def robot_tree() -> MjcfTree:
-  """Load the viewer model of the robot under `/lite_pro`, with its frames named after its bodies.
-
-  The viewer model has the bodies and joints of the omniroto model, and the meshes of the hands. The omniroto model
-  draws each hand as a hull of vertices, which the MJCF loader of Rerun skips.
-  """
   return MjcfTree.from_file_path(
     ROBOT / "lite_pro_visual.xml", ROBOT_NAME, static_transform_entity_path=f"/{ROBOT_NAME}/tf_static"
   )
 
 
 def write_assets(dataset: Path, meshes: dict[str, Path]) -> None:
-  """Write `assets/lite_pro.rrd`, and copy the object meshes to `assets/objects/` and into `assets/objects.rrd`.
-
-  The retargeting reads the copied meshes, so a dataset holds all that it needs.
-  """
   folder = dataset / "assets"
   folder.mkdir(parents=True, exist_ok=True)
   with rr.RecordingStream(APPLICATION_ID, recording_id=f"{ROBOT_NAME}_asset") as stream:
@@ -103,8 +85,6 @@ def write_viz(
   objects: Objects | None,
   text: list[tuple[float, str]],
 ) -> None:
-  """Write the robot of each solved span, the human, the objects and the planted soles in the robot world, and the
-  task text of the base layer, all on robot time."""
   for solution in solutions:
     indexes = timelines(solution.times()[1])
     frames = len(solution.qpos)
@@ -125,9 +105,7 @@ def write_viz(
         columns=tree.get_joint_by_name(name).compute_transform_columns(solution.qpos[:, 7 + column], clamp=False),
       )
 
-  # The human and the objects map to the robot world by the scale of the segment and the floor of each span.
   scale = solutions[0].scale
-  # The viewer needs no more than DRAW_FPS of the human and the objects.
   frames = np.arange(0, len(human.pos), max(1, round(human.fps / DRAW_FPS)))
   human_time = frames / human.fps
   floor = np.zeros(len(human_time))
@@ -165,7 +143,6 @@ def write_viz(
   boxed = ~np.isnan(objects.box_size[:, 0])
   known = ~np.isnan(objects.quat[:, frames, 0])
   shown = known & boxed[:, None]
-  # A lost object has no pose. The identity stands in for its rotation; the viewer does not show it.
   quat = np.where(known[..., None], objects.quat[:, frames], np.array([1.0, 0.0, 0.0, 0.0]))
   centers = scale * (objects.pos[:, frames] - down[None]) + np.einsum(
     "ntij,nj->nti", matrices(quat), scale * np.nan_to_num(objects.box_center)
@@ -198,10 +175,6 @@ def write_viz(
 
 
 def write_blueprint(dataset: Path) -> None:
-  """Write `blueprint.rbl`: the robot and the human in 3D, beside the velocity labels and the task text.
-
-  The 19-body figure is hidden: show it in the viewer to see what omniroto reads.
-  """
   rrb.Blueprint(
     rrb.Horizontal(
       rrb.Spatial3DView(

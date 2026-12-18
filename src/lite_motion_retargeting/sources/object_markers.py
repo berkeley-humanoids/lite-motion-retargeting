@@ -1,18 +1,8 @@
-"""Place the scanned mesh of a RoboMoCap object from its markers.
-
-The release fits the markers to the upright mesh. Most boxes have several such fits, with equally small errors, up to 45
-degrees apart. So it has no mesh pose for 25% of the held time, and three of its poses are wrong: the common BigBox is
-turned by 45 degrees, LittleBox2 is turned by 28, and LittleBox5 is 18 mm too high. LAYOUTS holds the fit that agrees
-with what the markers do not show: for a LittleBox, the boxes that stand on it and under it, and for a BigBox and the
-OpenBox, the head video.
-"""
-
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 from scipy.spatial.transform import Rotation
 
-# mm. The marker centers of each layout in the mesh frame.
 LAYOUTS = {
   "LittleBox": (
     ((-43.0, 91.1, 109.9), (-93.7, 8.3, 50.2), (93.3, -56.2, 128.1), (-5.0, -89.6, 99.0)),
@@ -36,7 +26,6 @@ LAYOUTS = {
     ),
   ),
 }
-# m. The markers of a track agree with its layout within this distance. Two layouts differ by more.
 MAX_ERROR = 0.010
 
 
@@ -45,12 +34,10 @@ def _spacing(points: np.ndarray) -> np.ndarray:
 
 
 def mesh_pose(kind: str, markers: np.ndarray) -> np.ndarray | None:
-  """Return the (4, 4) pose of the mesh of `kind` in the frame of its (K, 3) markers, or None if no layout fits them."""
   markers = markers[~np.isnan(markers).any(axis=1)]
   for layout in np.asarray(LAYOUTS.get(kind, ())) / 1000.0:
     if len(layout) != len(markers):
       continue
-    # The order of the markers changes between sessions. The distances to the other markers identify each one.
     layout = layout[linear_sum_assignment(cdist(_spacing(markers), _spacing(layout)))[1]]
     rotation, _ = Rotation.align_vectors(markers - markers.mean(axis=0), layout - layout.mean(axis=0))
     shift = markers.mean(axis=0) - rotation.apply(layout.mean(axis=0))

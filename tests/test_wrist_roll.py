@@ -1,5 +1,3 @@
-"""The roll search finds forearms and hands that turn half a turn about the forearm, and leaves real rolls alone."""
-
 import numpy as np
 import pytest
 from hypothesis import given, settings
@@ -13,12 +11,10 @@ FRAMES = 900
 
 
 def arm(side: str, roll: np.ndarray) -> list[np.ndarray]:
-  """Return a level forearm in front of a hanging upper arm that rolls by `roll` degrees from the thumb-up pose."""
   sign = 1.0 if side == "left" else -1.0
   shoulder = np.tile([0.0, sign * 0.2, 1.4], (FRAMES, 1))
   elbow = shoulder + [0.0, 0.0, -0.3]
   wrist = elbow + [0.25, 0.0, 0.0]
-  # From the T-pose, the arm turns forward, and then the palm turns from down to the side of the other hand.
   forward = Rotation.from_euler("z", -sign * 90.0, degrees=True)
   thumb_up = Rotation.from_euler("x", -sign * 90.0, degrees=True) * forward
   rotation = (thumb_up * Rotation.from_euler("y", roll[:, None], degrees=True)).as_matrix()

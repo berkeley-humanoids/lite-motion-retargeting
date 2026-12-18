@@ -1,5 +1,3 @@
-"""BVH files: the parser, forward kinematics, and the base layer of a BVH take."""
-
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,24 +6,11 @@ from scipy.spatial.transform import Rotation
 
 from ..human import Base
 
-# Rotation from BVH axes (y up, facing +z, left along +x) to world axes (z up, facing +x, left along +y): a BVH vector
-# (x, y, z) becomes (z, x, y). omniroto's `soma_to_retarget` is the same rotation.
 BVH_TO_WORLD = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 
 
 @dataclass
 class Bvh:
-  """A BVH file.
-
-  Attributes:
-    names: (J,) joint names. End sites have no channels and are left out.
-    parents: (J,) index of the parent of each joint, -1 for the root.
-    offsets: (J, 3) offset of each joint in the frame of its parent, m.
-    channels: The channel names of each joint, outermost rotation first.
-    values: (T, C) channel values as the file stores them: centimetres and degrees.
-    frame_time: s.
-  """
-
   names: list[str]
   parents: np.ndarray
   offsets: np.ndarray
@@ -67,10 +52,6 @@ def read_bvh(path: Path) -> Bvh:
 
 
 def forward_kinematics(bvh: Bvh, values: np.ndarray, to_world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-  """Return the (T, J, 3, 3) world rotations and (T, J, 3) world positions of the joints, in metres.
-
-  `to_world` (3, 3) turns BVH axes to world axes. A position channel replaces the offset of its joint.
-  """
   frames = len(values)
   rotations = np.empty((frames, len(bvh.names), 3, 3))
   positions = np.empty((frames, len(bvh.names), 3))
@@ -85,7 +66,6 @@ def forward_kinematics(bvh: Bvh, values: np.ndarray, to_world: np.ndarray) -> tu
         axes += channel[0]
         angles.append(values[:, column])
       column += 1
-    # The channels list the rotations outermost first: the intrinsic (upper case) order of scipy.
     local_rotation = Rotation.from_euler(axes, np.stack(angles, axis=1), degrees=True).as_matrix()
     if parent < 0:
       rotations[:, joint], positions[:, joint] = local_rotation, local_pos
@@ -96,7 +76,6 @@ def forward_kinematics(bvh: Bvh, values: np.ndarray, to_world: np.ndarray) -> tu
 
 
 def bvh_base(bvh: Bvh, first: int, frames: int) -> Base:
-  """Return the base layer of a BVH take: its joint tree, and its channels as published from frame `first`."""
   info = {
     "joint_names": bvh.names,
     "parent_names": [bvh.names[parent] if parent >= 0 else "" for parent in bvh.parents],

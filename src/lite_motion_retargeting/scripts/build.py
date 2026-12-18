@@ -1,10 +1,3 @@
-"""Build the layers of a dataset: `uv run build --dataset <source> --out <dir>`.
-
-The source layers (base, human) read the source files. The robot layers (lite_pro, s0, viz) read only the
-human layer, and the lite_pro layer when it is not rebuilt. Each segment runs in a worker process: one bad take among
-thousands must not stop the rest, so the build lists every failure in `failed.txt` and goes on.
-"""
-
 import json
 import os
 import traceback
@@ -13,6 +6,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from multiprocessing import get_context
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
 import tyro
@@ -37,33 +31,21 @@ from ..viz import dataset_meshes, robot_tree, write_assets, write_blueprint, wri
 
 SOURCE_LAYERS = ("base", "human")
 ROBOT_LAYERS = (ROBOT_LAYER, "s0", "viz")
-# A Rerun RecordingStream leaves threads behind, so a worker process ends after this many segments.
 WORKER_SEGMENTS = 32
 
 
 @dataclass
 class Build:
-  """Build options.
-
-  Attributes:
-    dataset: The registered source name.
-    out: The dataset folder.
-    root: The source folder. Default: `.cache/<dataset>`.
-    layers: The layers to build.
-    segments: Build only these segments.
-    limit: Build only the first `limit` segments, in name order. 0 builds all.
-    workers: Worker processes.
-    threads: Solver threads per worker. By default share available CPUs, up to 16 per worker.
-  """
-
-  dataset: str
-  out: Path
-  root: Path | None = None
-  layers: tuple[str, ...] = SOURCE_LAYERS + ROBOT_LAYERS
-  segments: tuple[str, ...] = ()
-  limit: int = 0
-  workers: int = 8
-  threads: int | None = None
+  dataset: Annotated[str, tyro.conf.arg(help="The registered source name.")]
+  out: Annotated[Path, tyro.conf.arg(help="The dataset folder.")]
+  root: Annotated[Path | None, tyro.conf.arg(help="The source folder. Default: `.cache/<dataset>`.")] = None
+  layers: Annotated[tuple[str, ...], tyro.conf.arg(help="The layers to build.")] = SOURCE_LAYERS + ROBOT_LAYERS
+  segments: Annotated[tuple[str, ...], tyro.conf.arg(help="Build only these segments.")] = ()
+  limit: Annotated[int, tyro.conf.arg(help="Build only the first `limit` segments, in name order. 0 builds all.")] = 0
+  workers: Annotated[int, tyro.conf.arg(help="Worker processes.")] = 8
+  threads: Annotated[
+    int | None, tyro.conf.arg(help="Solver threads per worker. By default share available CPUs, up to 16 per worker.")
+  ] = None
 
 
 @dataclass
@@ -78,7 +60,6 @@ class Job:
 
 
 def source_layers(job: Job) -> list[dict]:
-  """Write the base and human layers of a segment, and return the span rows of its human layer."""
   source = SOURCES[job.dataset]
   take: Take = source.read_take(job.path, job.root)
   human = fill_jumps(take.human)
@@ -100,7 +81,6 @@ def robot_state():
 
 
 def robot_layers(job: Job) -> list[dict]:
-  """Write the robot layers of a segment from its human layer, and return its span rows of the lite_pro layer."""
   robot, names, kinematics, tree = robot_state()
   recording = read_recording(recording_path(job.out, "human", job.segment))
   human, objects = read_human(recording)
@@ -132,7 +112,7 @@ def run(job: Job) -> tuple[str, str | None, list[dict]]:
   try:
     rows = source_layers(job) if job.path is not None else robot_layers(job)
     return job.segment, None, rows
-  except Exception:  # noqa: BLE001 -- the parent lists every failed segment
+  except Exception:
     return job.segment, traceback.format_exc(limit=4), []
 
 
@@ -146,7 +126,6 @@ def _results(jobs: list[Job], workers: int, threads: int | None) -> Iterator[tup
   workers = min(workers, len(jobs))
   if threads is None:
     threads = max(1, min(16, (os.process_cpu_count() or 1) // workers))
-  # A one-take CLI build ends immediately. Avoid importing the entire stack in two new interpreters.
   if len(jobs) == 1:
     previous = os.environ.get("ROTO_THREADS")
     try:
@@ -179,7 +158,6 @@ def run_all(jobs: list[Job], workers: int, label: str, out: Path, threads: int |
 
 
 def merge_spans(path: Path, rows: list[dict]) -> None:
-  """Replace only successful segments. Failed jobs leave their previous spans intact."""
   if not rows:
     return
   segments = {row["rerun_segment_id"] for row in rows}

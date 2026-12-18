@@ -1,5 +1,3 @@
-"""The server registers the layers of a segment when a client opens it."""
-
 import socket
 import subprocess
 import sys
@@ -14,7 +12,6 @@ from lite_motion_retargeting.recording import open_recording
 
 
 def test_open_registers_layers(tmp_path):
-  # An id of more than 127 bytes needs two bytes for its length in the request.
   segments = ["short", "long" * 40]
   for segment in segments:
     for layer in ("base", "viz"):

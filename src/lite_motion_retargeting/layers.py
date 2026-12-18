@@ -1,11 +1,3 @@
-"""The base and human layers of a segment: write them from a take, and read the human layer back.
-
-The base layer holds the take as its source publishes it, on `time`. The human layer holds the take in the world of
-the dataset, on `time`: every body of the source skeleton with its jumps filled, the filled frames, and the repaired
-objects. It
-holds nothing that depends on a robot, so the retargeting reads only this layer.
-"""
-
 import hashlib
 from pathlib import Path
 
@@ -17,13 +9,11 @@ import rerun.chunk as rc
 from .human import Base, Human, Labels, Objects
 from .recording import Recording, send_poses, send_scalars, send_values, timelines
 
-# Fractions of groups in the validation and test splits, for a source that gives no split.
 VAL = 0.05
 TEST = 0.05
 
 
 def split_of(group: str) -> str:
-  """Return `train`, `val` or `test` for a group, from a fixed hash of its key."""
   unit = int.from_bytes(hashlib.sha256(group.encode()).digest()[:8], "big") / 2**64
   return "test" if unit < TEST else "val" if unit < TEST + VAL else "train"
 
@@ -31,15 +21,6 @@ def split_of(group: str) -> str:
 def motion_properties(
   source: str, human: Human, objects: Objects | None, labels: Labels, source_jumps_per_min: float
 ) -> dict:
-  """Return the `motion` properties of a segment, which every layer carries.
-
-  Args:
-    source: The source name.
-    human: The human of the human layer, after the jump fill.
-    objects: The repaired objects, if any.
-    labels: The labels of the take.
-    source_jumps_per_min: How many times per minute a body of the source jumps, before the fill.
-  """
   frames = len(human.pos)
   return {
     "source": source,
@@ -57,7 +38,6 @@ def motion_properties(
 
 
 def write_base(stream: rr.RecordingStream, base: Base, text: list[tuple[float, str]]) -> None:
-  """Write the static facts of the take, each channel as one float32 component of `/base/channels`, and the text."""
   stream.log("/base/info", rr.AnyValues(**base.info), static=True)
   frames = len(next(iter(base.channels.values())))
   indexes = timelines(np.arange(frames) / base.fps)
@@ -72,7 +52,6 @@ def write_base(stream: rr.RecordingStream, base: Base, text: list[tuple[float, s
 
 
 def write_human(stream: rr.RecordingStream, human: Human, objects: Objects | None) -> None:
-  """Write the bodies, the filled frames and the repaired objects of a take."""
   stream.log("/human/info", rr.AnyValues(body_names=human.names, parents=human.parents.astype(np.int32)), static=True)
   rest = rr.InstancePoses3D(
     translations=human.rest_pos.astype(np.float32), quaternions=human.rest_quat[:, [1, 2, 3, 0]].astype(np.float32)
@@ -93,7 +72,6 @@ def write_human(stream: rr.RecordingStream, human: Human, objects: Objects | Non
   if objects.scale is not None:
     info["scales"] = objects.scale
   stream.log("/human/objects/info", rr.AnyValues(**info), static=True)
-  # A pose that the repair could not fill is NaN. A zero quaternion stands for it, because Rerun drops a NaN one.
   send_poses(
     stream,
     "/human/objects/poses",
@@ -108,7 +86,6 @@ def write_human(stream: rr.RecordingStream, human: Human, objects: Objects | Non
 
 
 def read_text(path: Path) -> list[tuple[float, str]]:
-  """Return the task text of a base-layer recording as (start in s, text) pairs."""
   for chunk in rc.RrdReader(path).stream():
     if chunk.entity_path == "/base/text":
       batch = chunk.to_record_batch()
@@ -119,7 +96,6 @@ def read_text(path: Path) -> list[tuple[float, str]]:
 
 
 def read_human(recording: Recording) -> tuple[Human, Objects | None]:
-  """Return the human and the repaired objects of a human-layer recording."""
   info, rest, poses = recording.static["/human/info"], recording.static["/human/rest"], recording.series["/human/poses"]
   frames, count = len(poses["time"]), len(info["body_names"])
   human = Human(

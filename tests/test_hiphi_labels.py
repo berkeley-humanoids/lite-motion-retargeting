@@ -1,5 +1,3 @@
-"""The HiPHI labels: the support check, the performer group, and no personal facts."""
-
 from lite_motion_retargeting.sources import hiphi
 
 
@@ -21,7 +19,6 @@ def test_support_check() -> None:
   assert not hiphi.labels(meta("Posture-sit", "Rest on the chair.", ("chair",))).flags["keyword_ok"]
   assert not hiphi.labels(meta("Change_posture-lean", "While seated on the chair, lean forward.")).flags["keyword_ok"]
   assert not hiphi.labels(meta("Self_motion-step", "Step onto the bench and back down.")).flags["keyword_ok"]
-  # The object sits on the floor, not the performer.
   assert hiphi.labels(meta("Adjusting-tweak", "Nudge the box to tweak how squarely it sits.", ("box",))).flags[
     "keyword_ok"
   ]

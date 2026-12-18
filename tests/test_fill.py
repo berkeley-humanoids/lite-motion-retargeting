@@ -1,5 +1,3 @@
-"""The jump fill removes a flip pair, marks it filled, and moves the bodies below with it."""
-
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -11,7 +9,6 @@ OFFSET = np.array([0.3, 0.0, 0.0])
 
 
 def chain(arm: np.ndarray) -> Human:
-  """Return a root, an arm on the root and a hand on the arm, from the (T, 3, 3) world rotations of the arm."""
   frames = len(arm)
   pos = np.zeros((frames, 3, 3))
   pos[:, 1] = [0.0, 0.0, 1.0]
@@ -45,6 +42,5 @@ def test_fill_removes_a_flip_pair():
   assert human.filled[flip].all() and human.filled.sum() < 0.5 * FPS
   np.testing.assert_array_equal(human.quat[~human.filled], source.quat[~human.filled])
   np.testing.assert_array_equal(human.pos[~human.filled], source.pos[~human.filled])
-  # The hand keeps its offset in the frame of the arm.
   offset = np.einsum("tji,tj->ti", matrices(human.quat[:, 1]), human.pos[:, 2] - human.pos[:, 1])
   np.testing.assert_allclose(offset, np.tile(OFFSET, (frames, 1)), atol=1e-9)

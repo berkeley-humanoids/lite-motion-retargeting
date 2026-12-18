@@ -29,7 +29,7 @@ Omniroto solves at that rate.
 | `mmd_motions` | VMD files, 30 or 60 Hz | MMD semi-standard bones on a VRM character, 34 joints | 19 bodies | roto | the terms of each motion author, mostly no redistribution: keep private |
 
 RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
-recovery. Each source module (`src/lite_motion_retargeting/sources/`) tells how its reader works.
+recovery. See [source inputs](docs/sources.md) for preparation and conventions.
 
 ## Setup
 

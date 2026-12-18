@@ -1,5 +1,3 @@
-"""The joint of each body19 body in a HiPHI skeleton, with the full and the short spine."""
-
 import numpy as np
 from hypothesis import given
 from hypothesis import strategies as st

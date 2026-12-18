@@ -12,7 +12,8 @@ into the A-pose of MMD. A twist bone sits on the joint that it turns about: a tu
 child. The translations of the motion scale by UNIT. Each leg reaches its targets as MMD's IK does: the knee bends
 only forward, about the axis of the hip, and the thigh and the ankle turn by the smallest rotation from their keyed
 rotations. Where the straight leg is too short for 足ＩＫ, MMD leaves the foot in the air: the reader lowers the body
-until the leg reaches it.
+until the leg reaches it. The root bone, 全ての親, stays at rest: it slides the whole model, as a PV motion does to move
+the dancer between camera shots.
 
 The human layer holds the bones of that model but the root, the IK targets and the fingers, under English names, at
 the frame rate of the motion. The base layer holds the keyed values of the VMD bones in each frame, fingers too, in
@@ -405,6 +406,8 @@ def read_take(path: Path, root: Path) -> Take:
       channels["rotations"].append(quat)
       shift[:, index], local[:, index] = to_world(pos, quat)
       shift[:, index] *= UNIT
+  # 全ての親 stays at rest. Only the base layer holds its keys.
+  local[:, NAMES.index("root")], shift[:, NAMES.index("root")] = np.eye(3), 0.0
   for bone, source in GRANTS.items():
     for side in ("l", "r"):
       giver = NAMES.index(source if source in NAMES else f"{source}_{side}")

@@ -76,9 +76,10 @@ See the [audit](docs/audit.md) for performance measurements, assumptions and cov
 | `src/lite_motion_retargeting/retarget.py` | The omniroto bridge and the lite_pro layer |
 | `src/lite_motion_retargeting/s0.py` | The s0 layer at 50 Hz, and the SuperMimic filter |
 | `src/lite_motion_retargeting/viz.py` | The viz layer, the dataset assets, and the blueprint |
+| `src/lite_motion_retargeting/robot.py` | The omniroto asset of Lite Pro, composed from lite_description |
 | `src/lite_motion_retargeting/recording.py` | Read and write Rerun recordings |
 | `src/lite_motion_retargeting/scripts/` | `download`, `build`, `serve` |
-| `assets/lite_pro/` | The omniroto asset of Lite Pro |
+| `assets/lite_pro/` | The omniroto data of Lite Pro: slots, SOMA binding, hull colliders |
 | `docs/dataset.md` | The dataset format |
 
 ## Constraints

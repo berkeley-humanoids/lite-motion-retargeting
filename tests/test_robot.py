@@ -5,14 +5,14 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from scipy.spatial.transform import Rotation
 
-from lite_motion_retargeting.retarget import ROBOT
+from lite_motion_retargeting.robot import robot_dir
 from lite_motion_retargeting.s0 import Kinematics
 
 
 @pytest.fixture(scope="module")
 def models():
-  visual = mujoco.MjModel.from_xml_path(str(ROBOT / "lite_pro_visual.xml"))
-  return Kinematics(str(ROBOT / "lite_pro_retarget.xml")), visual
+  visual = mujoco.MjModel.from_xml_path(str(robot_dir() / "lite_pro_visual.xml"))
+  return Kinematics(str(robot_dir() / "lite_pro_retarget.xml")), visual
 
 
 @settings(max_examples=25, deadline=None)

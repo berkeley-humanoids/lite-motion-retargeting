@@ -8,7 +8,8 @@ from rerun.mjcf import MjcfTree
 
 from .human import BODY19, Human, Objects, body19_joints, matrices
 from .recording import APPLICATION_ID, timelines, xyzw
-from .retarget import ROBOT, Solution
+from .retarget import Solution
+from .robot import robot_dir
 from .s0 import FPS, Span
 
 WORLD = "world"
@@ -38,7 +39,7 @@ BODY19_STICKS = (
 
 def robot_tree() -> MjcfTree:
   return MjcfTree.from_file_path(
-    ROBOT / "lite_pro_visual.xml", ROBOT_NAME, static_transform_entity_path=f"/{ROBOT_NAME}/tf_static"
+    robot_dir() / "lite_pro_visual.xml", ROBOT_NAME, static_transform_entity_path=f"/{ROBOT_NAME}/tf_static"
   )
 
 

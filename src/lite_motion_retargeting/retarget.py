@@ -21,13 +21,11 @@ from scipy.spatial.transform import Rotation, RotationSpline
 from .human import Human, Objects, body19_joints, matrices, sample
 from .objects import LOST
 from .recording import ROBOT_LAYER, Recording, send_root, send_scalars, timelines
+from .robot import CACHE, robot_dir
 from .spans import SHORT_GAP, longer
 
-PACKAGE = Path(__file__).resolve().parent
-PACKAGED = (PACKAGE / "assets" / "lite_pro").is_dir()
-ROBOT = (PACKAGE if PACKAGED else PACKAGE.parents[1]) / "assets" / "lite_pro"
 ROBOT_STATURE = 1.42
-SOMA_RIG = (Path.cwd() if PACKAGED else PACKAGE.parents[1]) / ".cache" / "soma_rig.npz"
+SOMA_RIG = CACHE / "soma_rig.npz"
 OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
 REAL_TIME_SOURCES = ("mmd_motions",)
 OMNI_MAX_ITER = 100
@@ -54,7 +52,7 @@ class Solution:
 
 
 def load_robot() -> Robot:
-  robot = roto.load_robot(ROBOT)
+  robot = roto.load_robot(robot_dir())
   return replace(robot, soma={**robot.soma, "robot_height": np.float64(ROBOT_STATURE)})
 
 

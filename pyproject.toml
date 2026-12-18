@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = "==3.14.*"
 dependencies = [
   "roto-motion @ git+https://github.com/T-K-233/omniroto@c987f9893154c912fe861cc452b797f42fd26a8f",
+  "lite-description @ git+https://github.com/berkeley-humanoids/lite_description@adfa06d0a9eedae8fef732f78dcd4a36b15d8f21",
   "rerun-sdk[catalog]==0.44.0",
   "grpcio>=1.80",
   "huggingface_hub>=1.0",

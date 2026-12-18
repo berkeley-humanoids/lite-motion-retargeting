@@ -1,11 +1,6 @@
-"""Fetch a source into its folder: `uv run download --dataset <source>`.
-
-LAFAN1 downloads from Ubisoft. BONES-SEED and RoboMoCap download from the Hugging Face Hub (SEED is gated: accept its
-terms and log in first). OMOMO has no direct download: put its tarball in the folder first, and this unpacks it.
-"""
-
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 import tyro
 
@@ -14,15 +9,8 @@ from ..sources import SOURCES
 
 @dataclass
 class Download:
-  """Download options.
-
-  Attributes:
-    dataset: The source: lafan1, seed, robomocap or omomo.
-    root: The source folder. Default: `.cache/<dataset>`.
-  """
-
-  dataset: str
-  root: Path | None = None
+  dataset: Annotated[str, tyro.conf.arg(help="The registered source name.")]
+  root: Annotated[Path | None, tyro.conf.arg(help="The source folder. Default: `.cache/<dataset>`.")] = None
 
 
 def main() -> None:

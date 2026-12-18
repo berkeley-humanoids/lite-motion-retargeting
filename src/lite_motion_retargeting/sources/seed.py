@@ -1,10 +1,3 @@
-"""BONES-SEED (Bones Studio): 142,220 SOMA BVH takes, 78 joints with fingers, 120 Hz, y up, centimetres.
-
-The dataset uses the SOMA Uniform takes, which move every actor on one skeleton: the skeleton of the SOMA rig that
-omniroto binds Lite Pro to. Half of the takes are mirrors of the others (names that end in `_M`). Gated on the Hub:
-accept its terms and log in first. Academic or small-startup use only, no redistribution, credit Bones Studio.
-"""
-
 import json
 import tarfile
 from functools import cache
@@ -19,12 +12,8 @@ from .bvh import BVH_TO_WORLD, bvh_base, forward_kinematics, read_bvh
 
 REPO_ID = "bones-studio/seed"
 ARCHIVE = "soma_uniform.tar.gz"
-# The SOMA rig of the release. Its first frame is the T-pose: y up, facing +z, the left arm along +x.
 RIG = Path("soma_shapes", "soma_base_rig", "soma_base_skel_minimal.bvh")
 
-# The name filter of SuperMimic: the BONES-SEED keyword list of SONIC (GR00T-WholeBodyControl,
-# `filter_and_copy_bones_data.py`) and four terms that the SuperMimic paper adds. A take whose name holds one has
-# support other than the flat floor, such as a chair, a box or stairs.
 KEYWORDS = (
   "bed",
   "bike",
@@ -94,7 +83,6 @@ def segment_name(path: Path) -> str:
 
 @cache
 def rest_rotations(root: Path) -> dict[str, np.ndarray]:
-  """Return the world rotation of each SOMA joint in the T-pose, facing +x, from the first frame of the rig."""
   rig = read_bvh(root / RIG)
   rotations, _ = forward_kinematics(rig, rig.values[:1], BVH_TO_WORLD)
   return dict(zip(rig.names, rotations[0]))
@@ -117,11 +105,6 @@ def _events(root: Path) -> dict[str, list[tuple[float, str]]]:
 
 
 def labels(path: Path, root: Path) -> Labels:
-  """The temporal labels give the text over time; a take without them gets its first description.
-
-  A take, its mirror and every cut of one capture share a group. The actor goes only into the group key, which the
-  dataset does not store.
-  """
   row = _metadata(root)[path.stem]
   text = _events(root).get(path.stem) or [(0.0, row["content_natural_desc_1"])]
   name = path.stem.lower()
@@ -132,10 +115,6 @@ def labels(path: Path, root: Path) -> Labels:
 
 
 def read_take(path: Path, root: Path) -> Take:
-  """Read a take. NaN frames at the ends are dropped and NaN frames between valid frames are filled.
-
-  About 0.5% of the takes have NaN frames. A take whose skeleton has a NaN offset raises a ValueError.
-  """
   bvh = read_bvh(path)
   if np.isnan(bvh.offsets).any():
     raise ValueError(f"{path.name}: the skeleton has a NaN offset")
@@ -150,8 +129,6 @@ def read_take(path: Path, root: Path) -> Take:
 
   rest = rest_rotations(root)
   rest_rotation = np.stack([rest[name] for name in bvh.names])
-  # The toes stand on the floor in the T-pose. The Root joint does not: its offset to Hips is the hip height of the
-  # first frame of the capture.
   floor = [bvh.names.index(name) for name in ("LeftToeBase", "RightToeBase")]
   human = Human(
     skeleton="soma",

@@ -1,13 +1,3 @@
-"""Write the omniroto model of Lite Pro from lite_description: `python tools/make_lite_pro.py <mjcf> <urdf> <out>`.
-
-<mjcf> is Lite Pro with the relaxed hands, as `lite_description.get_mjcf_path("lite_pro", hand="relaxed")` writes it,
-with absolute mesh paths. <urdf> is `lite_description/robots/lite_pro/urdf/lite_pro.urdf`. The model is the MJCF with a
-free joint on the pelvis, no actuators, and its meshes copied to `meshes/`. The script writes it twice:
-`lite_pro_retarget.xml`, which the other steps of the asset in `assets/lite_pro/README.md` change, and
-`lite_pro_visual.xml`, the viewer model, without the collision geoms. The viewer model keeps the meshes of the hands,
-which the hand hulls of the retarget model replace. The script copies the URDF beside them.
-"""
-
 import re
 import shutil
 import sys

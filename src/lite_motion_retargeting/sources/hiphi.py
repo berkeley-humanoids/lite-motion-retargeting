@@ -1,16 +1,3 @@
-"""HiPHI (Ji et al., CoRL 2026, Noitom Robotics): 17,626 optical captures of 132 performers, 309 h at 90 Hz, and a
-mirror of each, with the tracked objects of 7,025 of them. ModalityNet Open Research License: non-commercial use only,
-no redistribution, credit "HiPHI, Noitom Robotics".
-
-A motion is one package, `HiPHI/data/<frame>/<lu>/<motion id>/`, under the FrameNet frame and lexical unit that label
-it. `motion_actor.bvh` holds the body: 55 joints with fingers, y up, centimetres. Its zero pose is a T-pose that faces
-+z, with the left arm along +x and the palms down. `metadata.json` holds the task text, the anonymous performer ID and
-the objects. An object has one pose per BVH frame in `object_tracks/<object id>.csv`, in metres in the world of the
-BVH, and a mesh in `object_meshes/<mesh id>.obj`, in centimetres.
-
-The dataset leaves out the mirrors, the packages `<motion id>__mirror`: each is an exact mirror of its original.
-"""
-
 import json
 import re
 import tarfile
@@ -25,10 +12,7 @@ from .bvh import BVH_TO_WORLD, bvh_base, forward_kinematics, read_bvh
 
 REPO_ID = "noitomrobotics/HiPHI"
 MIRROR = "__mirror"
-# The meshes are in centimetres.
 MESH_SCALE = 0.01
-# The labels and the words of a task text that put the performer on a seat or on an object. Such a motion fails the
-# keyword check, as the keyword list fails such BONES-SEED takes. Provisional.
 SUPPORT_LABELS = frozenset({"Posture-sit", "Change_posture-sit_down", "Change_posture-sit_up"})
 SUPPORT_TEXT = re.compile(
   r"\b(seated|sit (on|down|back)|sitting on|climb\w*|step(s|ping)? (up|on|onto)|stand(s|ing)? on)\b"
@@ -36,11 +20,6 @@ SUPPORT_TEXT = re.compile(
 
 
 def download(root: Path) -> None:
-  """Fetch the release into `root`, and unpack the originals of its 32 archives into `HiPHI/data/`.
-
-  The Hub repo is gated: accept its license on the Hub and log in first. The archives (215 GB) hold about 860 GB of BVH
-  text, half of it mirrors, which stay packed. An archive is deleted once it is unpacked.
-  """
   snapshot_download(REPO_ID, repo_type="dataset", local_dir=root, allow_patterns=["metadata/**", "object_meshes/**"])
   for name in sorted(list_repo_files(REPO_ID, repo_type="dataset")):
     if name.startswith("data/") and name.endswith(".tar.zst"):
@@ -60,12 +39,10 @@ def segment_name(path: Path) -> str:
 
 
 def object_meshes(root: Path) -> dict[str, Path]:
-  """Return the OBJ mesh of each mesh ID, mirrored meshes included."""
   return {path.stem: path for path in sorted((root / "object_meshes").glob("*.obj"))}
 
 
 def _objects(path: Path, entries: list[dict], root: Path, frames: int) -> Objects | None:
-  """Read the objects of a motion into the world of its body. The release has no hold labels, so `held_by` is zero."""
   if not entries:
     return None
   meshes = object_meshes(root)
@@ -97,11 +74,6 @@ def _objects(path: Path, entries: list[dict], root: Path, frames: int) -> Object
 
 
 def labels(meta: dict) -> Labels:
-  """Label a motion from its metadata. The text labels the whole motion.
-
-  The group is the performer, so a performer and all of their motions get one split. The height, weight and gender of
-  the performer stay out of the dataset.
-  """
   text = meta["text_annotation"]
   support = meta["frame_lu"] in SUPPORT_LABELS or SUPPORT_TEXT.search(text.lower()) is not None
   return Labels(
@@ -120,7 +92,6 @@ def labels(meta: dict) -> Labels:
 def read_take(path: Path, root: Path) -> Take:
   bvh = read_bvh(path)
   rotations, positions = forward_kinematics(bvh, bvh.values, BVH_TO_WORLD)
-  # The zero pose is the T-pose: each joint frame is the BVH frame turned into the world.
   rest_rotation = np.broadcast_to(BVH_TO_WORLD, (len(bvh.names), 3, 3))
   floor = [bvh.names.index(name) for name in ("LeftToeBase", "RightToeBase")]
   human = Human(

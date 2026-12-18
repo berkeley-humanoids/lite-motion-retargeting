@@ -1,11 +1,3 @@
-"""One take of a source, as the source and human layers hold it.
-
-The human layer puts every source in one world: z up, metres, right-handed, the floor at z = 0. It keeps every joint
-of the source skeleton, under its own name, as a body: the frame of the joint, in the world. Its rest pose is the
-T-pose: on the floor, facing +x, left arm along +y, palms down. A rest-normalized rotation, the world rotation of a body
-times the inverse of its rest rotation, is the identity in the T-pose for every source.
-"""
-
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -16,20 +8,6 @@ from scipy.spatial.transform import Rotation, RotationSpline, Slerp
 
 @dataclass
 class Human:
-  """The bodies of one take at the source rate.
-
-  Attributes:
-    skeleton: The skeleton family, which names the joints: `lafan1`, `soma`, `nokov`, `smplx` or `hiphi`.
-    names: (J,) body names.
-    parents: (J,) index of the parent of each body, -1 for the root.
-    rest_pos: (J, 3) T-pose positions, m.
-    rest_quat: (J, 4) T-pose world rotations, wxyz.
-    fps: Source rate, Hz.
-    pos: (T, J, 3) world positions, m.
-    quat: (T, J, 4) world rotations, wxyz.
-    filled: (T,) frames that the reader filled, because the source had no pose or a wrong pose there.
-  """
-
   skeleton: str
   names: list[str]
   parents: np.ndarray
@@ -41,7 +19,6 @@ class Human:
   filled: np.ndarray
 
   def rest_normalized(self, bodies: list[str]) -> np.ndarray:
-    """Return the (T, B, 4) wxyz rest-normalized rotations of `bodies`."""
     index = [self.names.index(body) for body in bodies]
     rotation = matrices(self.quat[:, index]) @ np.swapaxes(matrices(self.rest_quat[index]), -1, -2)
     return wxyz(rotation)
@@ -49,22 +26,6 @@ class Human:
 
 @dataclass
 class Objects:
-  """The objects of one take at the source rate, on the frames of its human.
-
-  Attributes:
-    names: (N,) object names.
-    types: (N,) object types, which name the meshes of the dataset.
-    pos: (N, T, 3) world positions of the mesh frame, m, NaN where there is no pose.
-    quat: (N, T, 4) world rotations, wxyz, NaN where there is no pose.
-    valid: (N, T) frames with a pose.
-    held_by: (N, T) 0 none, 1 left hand, 2 right hand, 3 both hands.
-    box_center: (N, 3) center of the box around the mesh, in the mesh frame, m. NaN for an object with no mesh.
-    box_size: (N, 3) size of that box, m.
-    markers: (N, T, K, 3) the markers of each object, NaN where unseen.
-    scale: (N,) mesh scale, for a source that scales its meshes (OMOMO).
-    state: (N, T) track state after the repair: 0 tracked, 1 resting, 2 pinned to the hands, 3 lost.
-  """
-
   names: list[str]
   types: list[str]
   pos: np.ndarray
@@ -80,14 +41,6 @@ class Objects:
 
 @dataclass
 class Base:
-  """The take as its source publishes it.
-
-  Attributes:
-    info: Static facts, such as the joints and offsets of a BVH skeleton.
-    channels: Arrays with one row per source frame, from the first frame of the human layer.
-    fps: Source rate, Hz.
-  """
-
   info: dict
   channels: dict[str, np.ndarray]
   fps: float
@@ -95,17 +48,6 @@ class Base:
 
 @dataclass
 class Labels:
-  """What a source says about a take, beside the motion.
-
-  Attributes:
-    text: The task over time, as (start in s, text) pairs. Each text holds until the next one.
-    group: The key that sets the split. Takes of one group get one split, so a test take has no near copy in training.
-    flags: Facts that filter the take: `mirror` and `keyword_ok`.
-    split: The split that the source gives, if it gives one.
-    trials: Annotated trials as (start in s, end in s, task). The time outside them is a reset.
-    properties: Other facts of the take, such as its category.
-  """
-
   text: list[tuple[float, str]]
   group: str
   flags: dict[str, bool]
@@ -123,13 +65,11 @@ class Take:
 
 
 def matrices(quat: np.ndarray) -> np.ndarray:
-  """Convert (..., 4) wxyz quaternions to (..., 3, 3) rotation matrices."""
   flat = quat.reshape(-1, 4).astype(np.float64)[:, [1, 2, 3, 0]]
   return Rotation.from_quat(flat).as_matrix().reshape(*quat.shape[:-1], 3, 3)
 
 
 def wxyz(rotation: np.ndarray) -> np.ndarray:
-  """Convert (..., 3, 3) rotation matrices to (..., 4) wxyz quaternions with w >= 0."""
   quat = Rotation.from_matrix(rotation.reshape(-1, 3, 3)).as_quat()
   quat[quat[:, 3] < 0] *= -1.0
   return quat[:, [3, 0, 1, 2]].reshape(*rotation.shape[:-2], 4)
@@ -150,18 +90,6 @@ def quat_multiply(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def sample(human: Human, lo: int, hi: int, frames: np.ndarray, joints: list[int]) -> tuple[np.ndarray, np.ndarray]:
-  """Return the (F, B, 3, 3) world rotations and (F, B, 3) positions of `joints` at fractional source frames.
-
-  The interpolation follows the skeleton. Each local rotation takes a rotation spline (continuous angular velocity and
-  acceleration), each root position a cubic spline, and the offset of each joint in the frame of its parent moves
-  linearly. Forward kinematics then gives the world poses. Bone lengths hold between frames, and velocities stay
-  continuous at the source frames, so a 30 Hz source on the 50 Hz robot clock has no kink at each source frame. Only
-  the frames [lo, hi) enter the splines, and only `joints` and their ancestors are computed.
-
-  Args:
-    frames: (F,) fractional source frames in [lo, hi - 1].
-    joints: Indexes of the bodies to return.
-  """
   chain = set()
   for joint in joints:
     while joint >= 0 and joint not in chain:
@@ -197,21 +125,20 @@ def sample(human: Human, lo: int, hi: int, frames: np.ndarray, joints: list[int]
 
 
 def runs(mask: np.ndarray) -> list[tuple[int, int]]:
-  """Return the runs of true values of a (T,) mask as (start, stop) frame pairs."""
   edges = np.flatnonzero(np.diff(np.r_[0, mask.astype(np.int8), 0]))
   return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
 def fill_gaps(rotations: np.ndarray, positions: np.ndarray, gap: np.ndarray) -> None:
-  """Fill the (T,) `gap` frames of (T, J, 3, 3) rotations and (T, J, 3) positions in place.
-
-  Positions interpolate linearly and rotations by slerp. A frame before the first known frame, or after the last,
-  takes the pose of that frame.
-  """
   if not gap.any():
     return
   frames = np.arange(len(gap))
   known = frames[~gap]
+  if not len(known):
+    raise ValueError("cannot fill a take without a known pose")
+  if len(known) == 1:
+    rotations[gap], positions[gap] = rotations[known], positions[known]
+    return
   times = frames[gap].clip(known[0], known[-1])
   for joint in range(rotations.shape[1]):
     rotations[gap, joint] = Slerp(known, Rotation.from_matrix(rotations[~gap, joint]))(times).as_matrix()
@@ -220,10 +147,6 @@ def fill_gaps(rotations: np.ndarray, positions: np.ndarray, gap: np.ndarray) -> 
 
 
 def rest_positions(parents: np.ndarray, offsets: np.ndarray, rest_rotation: np.ndarray, floor: list[int]) -> np.ndarray:
-  """Return (J, 3) T-pose positions from (J, 3) offsets in the parent frame and (J, 3, 3) T-pose world rotations.
-
-  The lowest of the `floor` joints stands on the floor, and the root stands above the origin.
-  """
   pos = np.zeros((len(parents), 3))
   for joint, parent in enumerate(parents):
     if parent >= 0:
@@ -232,124 +155,32 @@ def rest_positions(parents: np.ndarray, offsets: np.ndarray, rest_rotation: np.n
   return pos
 
 
-# The joint of each skeleton family at each of the 19 bodies of omniroto's body19 reader (`roto.omni.body19.BODIES`).
-# A body19 body is the frame at a joint that turns with the segment below it: `left_knee` sits at the knee and turns
-# with the shin.
-BODY19: dict[str, dict[str, str]] = {
-  "lafan1": {
-    "pelvis": "Hips",
-    "left_hip": "LeftUpLeg",
-    "left_knee": "LeftLeg",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToe",
-    "right_hip": "RightUpLeg",
-    "right_knee": "RightLeg",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToe",
-    "waist": "Spine",
-    "chest": "Spine2",
-    "neck": "Neck",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  "soma": {
-    "pelvis": "Hips",
-    "left_hip": "LeftLeg",
-    "left_knee": "LeftShin",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToeBase",
-    "right_hip": "RightLeg",
-    "right_knee": "RightShin",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToeBase",
-    "waist": "Spine1",
-    "chest": "Chest",
-    "neck": "Neck1",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  "nokov": {
-    "pelvis": "Hips",
-    "left_hip": "LeftUpLeg",
-    "left_knee": "LeftLeg",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToeBase",
-    "right_hip": "RightUpLeg",
-    "right_knee": "RightLeg",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToeBase",
-    "waist": "Spine",
-    "chest": "Spine3",
-    "neck": "Neck",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  # The HiPHI clavicles hang from Spine4, and Neck1 turns with the neck.
-  "hiphi": {
-    "pelvis": "Hips",
-    "left_hip": "LeftUpLeg",
-    "left_knee": "LeftLeg",
-    "left_foot": "LeftFoot",
-    "left_toe": "LeftToeBase",
-    "right_hip": "RightUpLeg",
-    "right_knee": "RightLeg",
-    "right_foot": "RightFoot",
-    "right_toe": "RightToeBase",
-    "waist": "Spine",
-    "chest": "Spine4",
-    "neck": "Neck",
-    "head": "Head",
-    "left_shoulder": "LeftArm",
-    "left_elbow": "LeftForeArm",
-    "left_hand": "LeftHand",
-    "right_shoulder": "RightArm",
-    "right_elbow": "RightForeArm",
-    "right_hand": "RightHand",
-  },
-  # The SMPL-X `left_foot` is the ball of the foot, and `left_ankle` the ankle.
-  "smplx": {
-    "pelvis": "pelvis",
-    "left_hip": "left_hip",
-    "left_knee": "left_knee",
-    "left_foot": "left_ankle",
-    "left_toe": "left_foot",
-    "right_hip": "right_hip",
-    "right_knee": "right_knee",
-    "right_foot": "right_ankle",
-    "right_toe": "right_foot",
-    "waist": "spine1",
-    "chest": "spine3",
-    "neck": "neck",
-    "head": "head",
-    "left_shoulder": "left_shoulder",
-    "left_elbow": "left_elbow",
-    "left_hand": "left_wrist",
-    "right_shoulder": "right_shoulder",
-    "right_elbow": "right_elbow",
-    "right_hand": "right_wrist",
-  },
+_SKELETONS = ("lafan1", "soma", "nokov", "hiphi", "smplx", "mmd")
+_JOINTS = {
+  "pelvis": ("Hips", "Hips", "Hips", "Hips", "pelvis", "lower_body"),
+  "left_hip": ("LeftUpLeg", "LeftLeg", "LeftUpLeg", "LeftUpLeg", "left_hip", "leg_l"),
+  "left_knee": ("LeftLeg", "LeftShin", "LeftLeg", "LeftLeg", "left_knee", "knee_l"),
+  "left_foot": ("LeftFoot", "LeftFoot", "LeftFoot", "LeftFoot", "left_ankle", "ankle_l"),
+  "left_toe": ("LeftToe", "LeftToeBase", "LeftToeBase", "LeftToeBase", "left_foot", "toe_l"),
+  "right_hip": ("RightUpLeg", "RightLeg", "RightUpLeg", "RightUpLeg", "right_hip", "leg_r"),
+  "right_knee": ("RightLeg", "RightShin", "RightLeg", "RightLeg", "right_knee", "knee_r"),
+  "right_foot": ("RightFoot", "RightFoot", "RightFoot", "RightFoot", "right_ankle", "ankle_r"),
+  "right_toe": ("RightToe", "RightToeBase", "RightToeBase", "RightToeBase", "right_foot", "toe_r"),
+  "waist": ("Spine", "Spine1", "Spine", "Spine", "spine1", "upper_body"),
+  "chest": ("Spine2", "Chest", "Spine3", "Spine4", "spine3", "upper_body2"),
+  "neck": ("Neck", "Neck1", "Neck", "Neck", "neck", "neck"),
+  "head": ("Head", "Head", "Head", "Head", "head", "head"),
+  "left_shoulder": ("LeftArm", "LeftArm", "LeftArm", "LeftArm", "left_shoulder", "arm_twist_l"),
+  "left_elbow": ("LeftForeArm", "LeftForeArm", "LeftForeArm", "LeftForeArm", "left_elbow", "wrist_twist_l"),
+  "left_hand": ("LeftHand", "LeftHand", "LeftHand", "LeftHand", "left_wrist", "wrist_l"),
+  "right_shoulder": ("RightArm", "RightArm", "RightArm", "RightArm", "right_shoulder", "arm_twist_r"),
+  "right_elbow": ("RightForeArm", "RightForeArm", "RightForeArm", "RightForeArm", "right_elbow", "wrist_twist_r"),
+  "right_hand": ("RightHand", "RightHand", "RightHand", "RightHand", "right_wrist", "wrist_r"),
 }
-# The joint of a body when the skeleton lacks the joint of BODY19. Some HiPHI takes have a short spine, Spine and
-# Spine1, and their clavicles hang from Spine1.
+BODY19 = {name: {body: joints[i] for body, joints in _JOINTS.items()} for i, name in enumerate(_SKELETONS)}
 BODY19_FALLBACK: dict[str, dict[str, str]] = {"hiphi": {"chest": "Spine1"}}
 
 
 def body19_joints(human: Human, bodies: Iterable[str]) -> list[int]:
-  """Return the index of the joint of each body of omniroto's body19 reader in the skeleton of `human`."""
   names, fallback = BODY19[human.skeleton], BODY19_FALLBACK.get(human.skeleton, {})
   return [human.names.index(names[body] if names[body] in human.names else fallback[body]) for body in bodies]

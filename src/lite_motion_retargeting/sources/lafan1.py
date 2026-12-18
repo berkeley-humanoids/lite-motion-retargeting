@@ -1,5 +1,3 @@
-"""LAFAN1 (Ubisoft La Forge): 77 BVH takes of 5 actors, 22 joints, 30 Hz, y up, centimetres. CC BY-NC-ND 4.0."""
-
 import re
 import urllib.request
 import zipfile
@@ -12,8 +10,6 @@ from .bvh import BVH_TO_WORLD, bvh_base, forward_kinematics, read_bvh
 
 URL = "https://media.githubusercontent.com/media/ubisoft/ubisoft-laforge-animation-dataset/master/lafan1/lafan1.zip"
 
-# rad. In a flat stance, a LAFAN1 foot bone, from the ankle to the ball of the foot, points this far below the
-# horizontal: the median over the T-pose at the start of every take.
 FOOT_PITCH = np.radians(20.0)
 
 
@@ -38,7 +34,6 @@ def segment_name(path: Path) -> str:
 
 
 def _frame(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-  """Return the rotation whose x axis is `x` and whose y axis is `y` made orthogonal to it."""
   x = x / np.linalg.norm(x)
   y = y - x * (x @ y)
   y = y / np.linalg.norm(y)
@@ -46,11 +41,6 @@ def _frame(x: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 
 def rest_rotations() -> dict[str, np.ndarray]:
-  """Return the world rotation of each LAFAN1 joint in the T-pose, facing +x.
-
-  A LAFAN1 joint points its bone along its own +x. Its +y points forward along the trunk and the legs, and backward
-  along the arms. The T-pose at the start of every take matches this to within a few degrees.
-  """
   forward, left, up = np.eye(3)
   foot = np.array([np.cos(FOOT_PITCH), 0.0, -np.sin(FOOT_PITCH)])
   rest = {name: _frame(up, forward) for name in ("Hips", "Spine", "Spine1", "Spine2", "Neck", "Head")}
@@ -64,7 +54,6 @@ def rest_rotations() -> dict[str, np.ndarray]:
 
 
 def labels(path: Path) -> Labels:
-  """LAFAN1 has no text, so the action of the take name, `<action><n>_subject<k>`, labels the whole take."""
   action = re.match(r"[A-Za-z]+", path.stem).group()
   words = re.sub(r"(?<!^)(?=[A-Z])", " ", action).lower()
   return Labels([(0.0, words)], path.stem, {"mirror": False, "keyword_ok": True})

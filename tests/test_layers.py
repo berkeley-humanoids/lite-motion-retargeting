@@ -1,14 +1,17 @@
-"""The human layer and the span tables keep what they are given."""
-
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from scipy.spatial.transform import Rotation
 
-from lite_motion_retargeting.human import Human, Labels, Objects, wxyz
+from lite_motion_retargeting.human import BODY19, Human, Labels, Objects, wxyz
 from lite_motion_retargeting.layers import motion_properties, read_human, write_human
 from lite_motion_retargeting.recording import open_recording, read_recording
+from lite_motion_retargeting.retarget import Solution, read_robot, write_robot
 from lite_motion_retargeting.spans import read_spans, write_spans
+from lite_motion_retargeting.viz import write_viz
 
 
 def random_take(frames: int = 50, joints: int = 4, count: int = 2) -> tuple[Human, Objects]:
@@ -68,3 +71,28 @@ def test_span_table_round_trip(tmp_path: Path):
   ]
   write_spans(tmp_path / "spans.parquet", rows)
   assert read_spans(tmp_path / "spans.parquet") == sorted(rows, key=lambda row: row["rerun_segment_id"])
+
+
+@settings(max_examples=12, deadline=None)
+@given(st.integers(0, 24), st.integers(0, 24), st.integers(0, 3))
+def test_missing_boxes_and_span_object_names_round_trip(start, stop, count):
+  human, objects = random_take(frames=25, joints=19)
+  human.names = list(BODY19["lafan1"].values())
+  human.parents = np.arange(19) - 1
+  objects.quat[:, min(start, stop) : max(start, stop) + 1] = np.nan
+  qpos = np.zeros((25, 9))
+  qpos[:, 3] = 1
+  solution = Solution(0.0, 0.8, 1.0, 0.0, qpos, [f"box{i}" for i in range(count)], {})
+  with TemporaryDirectory() as folder:
+    root = Path(folder)
+    properties = {"motion": {"objects": 2}, "retargeting": {"scale": 0.8, "time_scale": 1.0}}
+    with open_recording(root, "lite_pro", "test", properties) as stream:
+      write_robot(stream, ["a", "b"], [solution])
+    _, restored = read_robot(read_recording(root / "lite_pro/test.rrd"))
+    assert restored[0].objects == solution.objects
+    with open_recording(root, "viz", "test", properties) as stream:
+      write_viz(stream, None, [], restored, [], human, objects, [(0.0, "move")])
+    boxes = read_recording(root / "viz/test.rrd").series["/viz/objects/boxes"]
+    for frame, values in enumerate(boxes["quaternions"]):
+      assert values.size == 4 * np.isfinite(objects.quat[:, frame, 0]).sum()
+      assert np.isfinite(values).all()

@@ -1,16 +1,3 @@
-"""OMOMO (Li et al., SIGGRAPH Asia 2023): 17 subjects move 15 objects, 10 h at 30 Hz, in SMPL-X.
-
-The release is a tarball on Google Drive, linked from https://github.com/lijiaman/omomo_release. The repo states no
-terms for the data, so the data stays private. Put the tarball at `<root>/omomo_data.tar.gz` (`uvx gdown <file id>`)
-and the SMPL-X 1.1 models at `<root>/smplx/SMPLX_{FEMALE,MALE}.npz` (their license forbids redistribution).
-
-The tarball holds joblib pickles of 5,280 train and 602 test sequences, and a mesh of each object. A sequence holds
-the SMPL-X body (gender, 16 betas, `trans`, `root_orient`, `pose_body`) and the pose and scale of its object: a vertex
-`v` of the mesh is at `scale * R v + t`. The mop and the vacuum have a top and a bottom part, which move apart. The
-world is z up, in metres, with the floor at z = 0. The SMPL-X 1.1 model of the gender of the subject places the joints
-of the release within 1 mm.
-"""
-
 import json
 import pickle
 import tarfile
@@ -26,17 +13,11 @@ from ..human import Base, Human, Labels, Objects, Take, wxyz
 
 ARCHIVE = "omomo_data.tar.gz"
 FPS = 30
-# The release has no validation split.
 SEQUENCES = {"train": "data/train_diffusion_manip_seq_joints24.p", "test": "data/test_diffusion_manip_seq_joints24.p"}
-# The task text of 4,912 sequences, one JSON file each.
 TEXT_URL = "https://github.com/lijiaman/omomo_release/raw/main/omomo_text_anno.zip"
-# The objects with two parts.
 TWO_PARTS = frozenset({"mop", "vacuum"})
-# An object whose scale in a frame is under this fraction of its median scale has no pose there.
 MIN_SCALE = 0.5
 
-# The 22 body joints of SMPL-X, in the order of the model, then the base of each middle finger and its index in the
-# model. OMOMO adds these two to the body joints. Its release has no finger pose, so the fingers keep the model pose.
 SMPLX_JOINTS = (
   "pelvis",
   "left_hip",
@@ -62,16 +43,10 @@ SMPLX_JOINTS = (
   "right_wrist",
 )
 SMPLX_HANDS = {"left_middle1": 28, "right_middle1": 43}
-# Rotation from SMPL-X model axes to world axes. The model stands along its +y, faces its +z and holds its left arm
-# along its +x, and every joint has these axes in the T-pose: this is the rest rotation of every joint, facing +x.
 SMPLX_TO_WORLD = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 
 
 def download(root: Path) -> None:
-  """Unpack the tarball: each sequence into `sequences/<split>/<name>.npz`, the meshes into `data/captured_objects/`.
-
-  The sequence files are pickles, which can run code when they load, so `_load_arrays` builds only numpy arrays.
-  """
   with tarfile.open(root / ARCHIVE) as archive:
     members = [
       member
@@ -91,7 +66,6 @@ def download(root: Path) -> None:
 
 
 def _load_arrays(path: Path) -> dict:
-  """Load a joblib pickle that holds only numpy arrays, strings and numbers, and refuse any other type."""
   from joblib.numpy_pickle import NumpyArrayWrapper, NumpyUnpickler
 
   class PlainArray(NumpyArrayWrapper):
@@ -140,15 +114,6 @@ def smplx_model(path: Path) -> dict[str, np.ndarray]:
 def smplx_human(
   model: dict[str, np.ndarray], betas: np.ndarray, poses: np.ndarray, trans: np.ndarray, fps: float
 ) -> Human:
-  """Return the SMPL-X body joints and the base of each middle finger, z up, metres.
-
-  Args:
-    model: The arrays of a SMPL-X model file.
-    betas: (B,) shape coefficients.
-    poses: (T, 22, 3) axis-angle rotation of each body joint.
-    trans: (T, 3) move of the body.
-    fps: Rate, Hz.
-  """
   names = list(SMPLX_JOINTS) + list(SMPLX_HANDS)
   indexes = list(range(len(SMPLX_JOINTS))) + list(SMPLX_HANDS.values())
   parents = np.array([-1, *(indexes.index(parent) for parent in model["kintree_table"][0, indexes[1:]])])
@@ -159,14 +124,12 @@ def smplx_human(
   local[:, : poses.shape[1]] = Rotation.from_rotvec(poses.reshape(-1, 3)).as_matrix().reshape(*poses.shape, 3)
   rotations = np.empty_like(local)
   positions = np.empty((len(poses), len(names), 3))
-  # The pelvis turns about its own joint, and `trans` moves it.
   rotations[:, 0], positions[:, 0] = local[:, 0], rest_joints[0] + trans
   for joint in range(1, len(names)):
     parent = parents[joint]
     rotations[:, joint] = rotations[:, parent] @ local[:, joint]
     positions[:, joint] = positions[:, parent] + rotations[:, parent] @ (rest_joints[joint] - rest_joints[parent])
 
-  # The T-pose faces +x, with the pelvis above the origin and the lowest vertex on the floor.
   rest_pos = (rest_joints - rest_joints[0]) @ SMPLX_TO_WORLD.T
   rest_pos[:, 2] -= ((vertices - rest_joints[0]) @ SMPLX_TO_WORLD.T)[:, 2].min()
   return Human(
@@ -183,17 +146,11 @@ def smplx_human(
 
 
 def object_meshes(root: Path) -> dict[str, Path]:
-  """Return the OBJ mesh of each object part, such as `largebox` or `mop_top`."""
   folder = root / "data" / "captured_objects"
   return {path.stem.replace("_cleaned_simplified", ""): path for path in sorted(folder.glob("*.obj"))}
 
 
 def _objects(sequence: dict, root: Path) -> Objects:
-  """Read the object of a sequence: one part, or the top and the bottom of the mop and the vacuum.
-
-  The scale of a part is its median over the frames with a pose: the fit changes it by about 0.5% from frame to frame.
-  The release has no hold labels, so `held_by` is zero.
-  """
   kind = str(sequence["seq_name"]).split("_")[1]
   parts = {kind: "obj"} if kind not in TWO_PARTS else {f"{kind}_top": "obj", f"{kind}_bottom": "obj_bottom"}
   meshes = object_meshes(root)
@@ -233,10 +190,6 @@ def _texts(root: Path) -> dict[str, str]:
 
 
 def labels(path: Path, root: Path) -> Labels:
-  """The text of the release labels the whole sequence; a sequence without text gets the name of its object.
-
-  Each sequence is its own group, and its split comes from the release.
-  """
   text = _texts(root).get(path.stem) or f"Move the {path.stem.split('_')[1]}."
   return Labels([(0.0, text)], path.stem, {"mirror": False, "keyword_ok": True}, path.parent.name)
 

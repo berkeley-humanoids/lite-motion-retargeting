@@ -1,23 +1,3 @@
-"""Repair the object poses of a take where the tracker lost the object, from the hands that hold it.
-
-A bad frame has no valid pose, or a pose that stays still while a hand holds the object and moves: there the tracker
-froze. Each run of bad frames between two good frames is a gap, and gets one track state:
-
-- resting: no hand held the object at either edge, and it moved at most REST_MOVE and turned at most REST_TURN. The
-  pose blends between the two edges.
-- pinned: a hand frame (left, right, or both hands) explains the move. The pose of the object in that frame is measured
-  at both edges and blends across the gap. With a hold at one edge only, the object rests until the hand reaches it
-  (pick up), or rides the hand until it reaches its new pose (put down).
-- carried: no hand held the object at either edge, because its markers were hidden from before the pick up until after
-  the put down. The object rests at its old pose until a hand frame reaches it, rides that frame, and rests at its new
-  pose. The grasp, the pose of the object in the hand frame, must be the same at the pick up and at the put down.
-- lost: nothing explains the move. The pose blends in the world.
-
-A run of bad frames at the start or the end of a take rests at the nearest good pose if no hand holds the object near
-it, and is lost if one does. On 1,468 RoboMoCap segments, hidden windows of good carries came back within 0.9 cm
-(median) of the track for 1 s windows, and within 1.9 cm for 5 s windows.
-"""
-
 from dataclasses import replace
 
 import numpy as np
@@ -26,32 +6,20 @@ from scipy.spatial.transform import Rotation, Slerp
 from .human import Human, Objects, body19_joints, matrices, runs, wxyz
 
 TRACKED, RESTING, PINNED, LOST = 0, 1, 2, 3
-# The state of a carried object in the hands is PINNED, and RESTING before and after.
 
-# s. A hold within this time of a gap edge counts for the gap.
 EDGE = 0.5
-# m and degrees. An object that moved and turned at most this much across a gap rests.
 REST_MOVE = 0.05
 REST_TURN = 15.0
-# m and degrees. The pose of the object in the hand frame may change this much across a gap.
 PIN_MOVE = 0.10
 PIN_TURN = 45.0
-# m/s, m/s and frames. A held object slower than the first while a hand moves faster than the second, for this many
-# frames in a row, is frozen.
 FROZEN_OBJECT = 0.02
 FROZEN_HAND = 0.5
 FROZEN_FRAMES = 3
-# Hz and m. The search for a hidden carry tries pick ups and put downs at this rate, with the hands at most this far
-# from the box around the object, or from its center if it has no box.
 CARRY_RATE = 15.0
 CARRY_REACH = 0.20
 CARRY_REACH_NO_BOX = 0.60
-# m and degrees. The grasp can change this much during a hidden carry.
 CARRY_MOVE = 0.225
 CARRY_TURN = 90.0
-# The weights of a hidden carry: the distance of the hands from the object as a share of the reach, the speed of the
-# hands (s/m), and the benefit of both hands, because they carry 93% of the objects. Set on half of 424 tracked carries
-# that we hid, the rest gave a median error of 5 cm, and 3% without a carry.
 CARRY_DISTANCE = 8.0
 CARRY_SPEED = 4.0
 CARRY_BOTH_HANDS = 2.0
@@ -74,11 +42,6 @@ def _relative(
 
 
 def hand_frames(human: Human) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-  """Return the frame of each `held_by` code: 1 left hand, 2 right hand, 3 both hands.
-
-  A frame is a (T, 3) position and a (T, 3, 3) rotation. The frame of both hands does not use the hand rotations: its x
-  axis points from the left hand to the right hand, and its z axis is the world z, made orthogonal to x.
-  """
   hands = body19_joints(human, ("left_hand", "right_hand"))
   pos = human.pos[:, hands].astype(np.float64)
   rotation = matrices(human.quat[:, hands])
@@ -93,7 +56,6 @@ def hand_frames(human: Human) -> dict[int, tuple[np.ndarray, np.ndarray]]:
 def _fill_gap(
   a: int, b: int, pos: np.ndarray, rotation: np.ndarray, frames: dict, codes: tuple[int, int]
 ) -> tuple[np.ndarray, np.ndarray, int]:
-  """Fill frames [a, b) from the good frames a - 1 and b, and return the positions, rotations and state."""
   n = b - a
   weights = (np.arange(n) + 1.0) / (n + 1.0)
   world_pos = pos[a - 1] + weights[:, None] * (pos[b] - pos[a - 1])
@@ -123,7 +85,6 @@ def _fill_gap(
     return world_pos, world_rotation, LOST
 
   if before or after:
-    # A pick up (held after the gap) or a put down (held before it) inside the gap.
     frame_pos, frame_rotation = frames[before or after]
     edge, rest = (b, a - 1) if after else (a - 1, b)
     local_pos, local_rotation = _relative(frame_pos[edge], frame_rotation[edge], pos[edge], rotation[edge])
@@ -143,7 +104,6 @@ def _fill_gap(
 def _ride(
   pick: int, put: int, old: tuple, new: tuple, frame: tuple[np.ndarray, np.ndarray]
 ) -> tuple[np.ndarray, np.ndarray]:
-  """Return the poses in [pick, put) of an object that rides a hand frame from its old pose to its new pose."""
   frame_pos, frame_rotation = frame
   pos_a, rotation_a = _relative(frame_pos[pick], frame_rotation[pick], *old)
   pos_b, rotation_b = _relative(frame_pos[put], frame_rotation[put], *new)
@@ -157,11 +117,6 @@ def _ride(
 def _carry(
   a: int, b: int, pos: np.ndarray, rotation: np.ndarray, frames: dict, reach: float, fps: float
 ) -> tuple[int, int, int] | None:
-  """Return the pick up frame, the put down frame and the hand code of a hidden carry in [a, b), or None.
-
-  The hands must hold the object in about the same grasp at its old pose, at the pick up, and at its new pose, at the
-  put down. The best carry changes the grasp least, with the hands close to the object and slow at both frames.
-  """
   tries = np.arange(a, b, max(round(fps / CARRY_RATE), 1))
   best, choice = np.inf, None
   for code, (frame_pos, frame_rotation) in frames.items():
@@ -184,10 +139,6 @@ def _carry(
 
 
 def repair_objects(objects: Objects, human: Human) -> Objects:
-  """Return the objects with each bad pose filled, and the track state of each pose.
-
-  A lost pose keeps the blend in the world, and its `valid` is false. An object that is never valid keeps NaN poses.
-  """
   frames = hand_frames(human)
   count, length = objects.valid.shape
   hands = body19_joints(human, ("left_hand", "right_hand"))

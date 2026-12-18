@@ -1,17 +1,7 @@
-"""Serve datasets on a Rerun catalog server: `uv run serve --datasets <name>=<dataset folder> ...`.
-
-The server registers the base layer of each dataset, its assets, its blueprint, and its span tables on the `time`
-timeline. It registers the other layers of a segment when a viewer opens that segment. It listens on 127.0.0.1 only:
-reach it through an SSH tunnel, then open it in a Rerun 0.44 viewer with `rerun rerun+http://localhost:<port>`.
-
-A Rerun server reads motion data from disk on demand, but it keeps the index of every registered file in memory: 0.1 MB
-for the base layer of a segment, and 1.5 MB for all five layers. It also keeps the file open: raise `ulimit -n` above
-the number of segments first. A dataframe query finds only the base layers and the segments that were opened.
-"""
-
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -24,23 +14,16 @@ from rerun.experimental.spans import SpanTable
 from .. import proxy
 from ..recording import LAYERS, recording_path
 
-# Files per registration call.
 BATCH = 5000
 
 
 @dataclass
 class Serve:
-  """Server options.
-
-  Attributes:
-    datasets: `<name>=<dataset folder>` pairs.
-    port: The port to listen on.
-    segments: A file that lists the segments to serve, one per line. Default: every segment.
-  """
-
-  datasets: tuple[str, ...]
-  port: int = 51234
-  segments: Path | None = None
+  datasets: Annotated[tuple[str, ...], tyro.conf.arg(help="`<name>=<dataset folder>` pairs.")]
+  port: Annotated[int, tyro.conf.arg(help="The port to listen on.")] = 51234
+  segments: Annotated[
+    Path | None, tyro.conf.arg(help="A file that lists the segments to serve, one per line. Default: every segment.")
+  ] = None
 
 
 def main() -> None:

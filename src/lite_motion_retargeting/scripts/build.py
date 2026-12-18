@@ -1,17 +1,12 @@
-"""Build the layers of a dataset: `uv run build --dataset <source> --out <dir>`.
-
-The source layers (base, human) read the source files. The robot layers (lite_pro, s0, viz) read only the
-human layer, and the lite_pro layer when it is not rebuilt. Each segment runs in a worker process: one bad take among
-thousands must not stop the rest, so the build lists every failure in `failed.txt` and goes on.
-"""
-
 import json
 import os
 import traceback
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cache
 from multiprocessing import get_context
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
 import tyro
@@ -36,33 +31,21 @@ from ..viz import dataset_meshes, robot_tree, write_assets, write_blueprint, wri
 
 SOURCE_LAYERS = ("base", "human")
 ROBOT_LAYERS = (ROBOT_LAYER, "s0", "viz")
-# A Rerun RecordingStream leaves threads behind, so a worker process ends after this many segments.
 WORKER_SEGMENTS = 32
 
 
 @dataclass
 class Build:
-  """Build options.
-
-  Attributes:
-    dataset: The source: lafan1, seed, robomocap or omomo.
-    out: The dataset folder.
-    root: The source folder. Default: `.cache/<dataset>`.
-    layers: The layers to build.
-    segments: Build only these segments.
-    limit: Build only the first `limit` segments, in name order. 0 builds all.
-    workers: Worker processes.
-    threads: omniroto threads per worker.
-  """
-
-  dataset: str
-  out: Path
-  root: Path | None = None
-  layers: tuple[str, ...] = SOURCE_LAYERS + ROBOT_LAYERS
-  segments: tuple[str, ...] = ()
-  limit: int = 0
-  workers: int = 8
-  threads: int = 1
+  dataset: Annotated[str, tyro.conf.arg(help="The registered source name.")]
+  out: Annotated[Path, tyro.conf.arg(help="The dataset folder.")]
+  root: Annotated[Path | None, tyro.conf.arg(help="The source folder. Default: `.cache/<dataset>`.")] = None
+  layers: Annotated[tuple[str, ...], tyro.conf.arg(help="The layers to build.")] = SOURCE_LAYERS + ROBOT_LAYERS
+  segments: Annotated[tuple[str, ...], tyro.conf.arg(help="Build only these segments.")] = ()
+  limit: Annotated[int, tyro.conf.arg(help="Build only the first `limit` segments, in name order. 0 builds all.")] = 0
+  workers: Annotated[int, tyro.conf.arg(help="Worker processes.")] = 8
+  threads: Annotated[
+    int | None, tyro.conf.arg(help="Solver threads per worker. By default share available CPUs, up to 16 per worker.")
+  ] = None
 
 
 @dataclass
@@ -77,7 +60,6 @@ class Job:
 
 
 def source_layers(job: Job) -> list[dict]:
-  """Write the base and human layers of a segment, and return the span rows of its human layer."""
   source = SOURCES[job.dataset]
   take: Take = source.read_take(job.path, job.root)
   human = fill_jumps(take.human)
@@ -99,7 +81,6 @@ def robot_state():
 
 
 def robot_layers(job: Job) -> list[dict]:
-  """Write the robot layers of a segment from its human layer, and return its span rows of the lite_pro layer."""
   robot, names, kinematics, tree = robot_state()
   recording = read_recording(recording_path(job.out, "human", job.segment))
   human, objects = read_human(recording)
@@ -107,12 +88,12 @@ def robot_layers(job: Job) -> list[dict]:
   if ROBOT_LAYER in job.layers:
     meshes = dataset_meshes(job.out)
     solutions = [solve_span(human, objects, start, end, job.dataset, robot, meshes) for start, end in job.kept]
-    properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
-    with open_recording(job.out, ROBOT_LAYER, job.segment, properties) as stream:
-      write_robot(stream, names, solutions)
   else:
     _, solutions = read_robot(read_recording(recording_path(job.out, ROBOT_LAYER, job.segment)))
-    properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
+  properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
+  if ROBOT_LAYER in job.layers:
+    with open_recording(job.out, ROBOT_LAYER, job.segment, properties) as stream:
+      write_robot(stream, names, solutions)
   spans = [span_fields(solution, kinematics) for solution in solutions]
   if "s0" in job.layers:
     measured = feasibility(spans)
@@ -131,28 +112,55 @@ def run(job: Job) -> tuple[str, str | None, list[dict]]:
   try:
     rows = source_layers(job) if job.path is not None else robot_layers(job)
     return job.segment, None, rows
-  except Exception:  # noqa: BLE001 -- the parent lists every failed segment
+  except Exception:
     return job.segment, traceback.format_exc(limit=4), []
 
 
-def run_all(jobs: list[Job], workers: int, label: str, out: Path) -> list[dict]:
-  rows, failed = [], []
+def _configure_worker(threads: int) -> None:
+  os.environ["ROTO_THREADS"] = str(threads)
+
+
+def _results(jobs: list[Job], workers: int, threads: int | None) -> Iterator[tuple[str, str | None, list[dict]]]:
+  if not jobs:
+    return
+  workers = min(workers, len(jobs))
+  if threads is None:
+    threads = max(1, min(16, (os.process_cpu_count() or 1) // workers))
+  if len(jobs) == 1:
+    previous = os.environ.get("ROTO_THREADS")
+    try:
+      _configure_worker(threads)
+      result = run(jobs[0])
+    finally:
+      if previous is None:
+        os.environ.pop("ROTO_THREADS", None)
+      else:
+        os.environ["ROTO_THREADS"] = previous
+    yield result
+    return
   context = get_context("spawn")
-  with context.Pool(workers, maxtasksperchild=WORKER_SEGMENTS) as pool:
-    for done, (segment, error, segment_rows) in enumerate(pool.imap_unordered(run, jobs, chunksize=1), start=1):
-      rows += segment_rows
-      if error:
-        failed.append(f"{segment}\n{error}")
-      if done % 100 == 0 or done == len(jobs):
-        print(f"{label}: {done}/{len(jobs)} segments, {len(failed)} failed", flush=True)
+  with context.Pool(workers, _configure_worker, (threads,), maxtasksperchild=WORKER_SEGMENTS) as pool:
+    yield from pool.imap_unordered(run, jobs)
+
+
+def run_all(jobs: list[Job], workers: int, label: str, out: Path, threads: int | None = None) -> list[dict]:
+  rows, failed = [], []
+  for done, (segment, error, segment_rows) in enumerate(_results(jobs, workers, threads), start=1):
+    rows += segment_rows
+    if error:
+      failed.append(f"{segment}\n{error}")
+    if done % 100 == 0 or done == len(jobs):
+      print(f"{label}: {done}/{len(jobs)} segments, {len(failed)} failed", flush=True)
   if failed:
     with (out / "failed.txt").open("a") as file:
       file.write("\n".join(failed) + "\n")
   return rows
 
 
-def merge_spans(path: Path, rows: list[dict], segments: set[str]) -> None:
-  """Replace the rows of `segments` in a span table file with `rows`."""
+def merge_spans(path: Path, rows: list[dict]) -> None:
+  if not rows:
+    return
+  segments = {row["rerun_segment_id"] for row in rows}
   write_spans(path, [row for row in read_spans(path) if row["rerun_segment_id"] not in segments] + rows)
 
 
@@ -161,30 +169,30 @@ def build(options: Build) -> None:
   root = options.root or Path(".cache") / options.dataset
   out = options.out
   out.mkdir(parents=True, exist_ok=True)
-  # omniroto reads its thread count when a solve starts, in each spawned worker.
-  os.environ["ROTO_THREADS"] = str(options.threads)
+  if options.workers < 1 or (options.threads is not None and options.threads < 1):
+    raise ValueError("workers and threads must be positive")
 
-  if any(layer in options.layers for layer in SOURCE_LAYERS):
+  selected = set(options.segments) or None
+  layers = set(options.layers)
+  human_table = out / "spans" / "human.parquet"
+  if layers.intersection(SOURCE_LAYERS):
     paths = {source.segment_name(path): path for path in source.takes(root)}
-    names = sorted(name for name in paths if not options.segments or name in options.segments)
-    names = names[: options.limit] if options.limit else names
+    names = sorted(paths.keys() & selected if selected else paths)[: options.limit or None]
     write_assets(out, source.object_meshes(root) if hasattr(source, "object_meshes") else {})
     jobs = [Job(options.dataset, name, paths[name], root, out, options.layers) for name in names]
     rows = run_all(jobs, options.workers, "source layers", out)
-    merge_spans(out / "spans" / "human.parquet", rows, set(names))
+    if "human" in layers:
+      merge_spans(human_table, rows)
+      selected = {row["rerun_segment_id"] for row in rows}
 
-  if any(layer in options.layers for layer in ROBOT_LAYERS):
-    kept = kept_spans(read_spans(out / "spans" / "human.parquet"))
-    names = sorted(
-      name
-      for name in kept
-      if (not options.segments or name in options.segments) and recording_path(out, "human", name).exists()
-    )
-    names = names[: options.limit] if options.limit else names
+  if layers.intersection(ROBOT_LAYERS):
+    kept = kept_spans(read_spans(human_table))
+    candidates = kept.keys() & selected if selected is not None else kept
+    names = sorted(name for name in candidates if recording_path(out, "human", name).exists())[: options.limit or None]
     jobs = [Job(options.dataset, name, None, None, out, options.layers, kept[name]) for name in names]
-    rows = run_all(jobs, options.workers, "robot layers", out)
+    rows = run_all(jobs, options.workers, "robot layers", out, options.threads)
     if ROBOT_LAYER in options.layers:
-      merge_spans(out / "spans" / f"{ROBOT_LAYER}.parquet", rows, set(names))
+      merge_spans(out / "spans" / f"{ROBOT_LAYER}.parquet", rows)
     write_blueprint(out)
   summary = {
     "dataset": options.dataset,

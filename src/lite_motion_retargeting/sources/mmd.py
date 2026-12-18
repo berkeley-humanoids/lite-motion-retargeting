@@ -1,10 +1,10 @@
 """MMD motions: VMD files of MikuMikuDance, on the skeleton of a VRM character.
 
-A VMD file keys the bones of the MMD model that it was made for, by their Japanese names, at 30 frames per second. A
-key holds a translation and a rotation of the bone, and the Bezier curves that lead to it from the key before. An MMD
-bone has no rotation of its own: in the rest pose of the model, an A-pose, the frame of every bone is the world frame.
-MMD is left-handed, y up, and a model faces -z. The legs follow two IK targets each, 足ＩＫ for the ankle and
-つま先ＩＫ for the toe, in the frames where the motion turns the IK on.
+A VMD file keys the bones of the MMD model that it was made for, by their Japanese names, at 30 frames per second,
+or at 60 in a motion made for 60. A key holds a translation and a rotation of the bone, and the Bezier curves that
+lead to it from the key before. An MMD bone has no rotation of its own: in the rest pose of the model, an A-pose, the
+frame of every bone is the world frame. MMD is left-handed, y up, and a model faces -z. The legs follow two IK targets
+each, 足ＩＫ for the ankle and つま先ＩＫ for the toe, in the frames where the motion turns the IK on.
 
 The model is not in the motion, and its terms seldom allow a copy. So the reader puts the bones of an MMD model with
 the semi-standard bones on the joints of a VRM character, `<root>/character.vrm`, and lowers its arms by ARM_ANGLE
@@ -14,10 +14,12 @@ only forward, about the axis of the hip, and the thigh and the ankle turn by the
 rotations.
 
 The human layer holds the bones of that model but the root, the IK targets and the fingers, under English names, at
-30 Hz. The base layer holds the keyed values of the VMD bones in each frame, fingers too, in the frame of MMD.
+the frame rate of the motion. The base layer holds the keyed values of the VMD bones in each frame, fingers too, in
+the frame of MMD.
 
 Put each motion at `<root>/<segment>.vmd`, with an ASCII name, and its facts at `<root>/<segment>.json`, if any:
-`text`, `title`, `author` and `url`. The terms of most MMD motions forbid a copy: keep the data private.
+`text`, `title`, `author`, `url`, and `fps` if it is not 30. The terms of most MMD motions forbid a copy: keep the
+data private.
 """
 
 import json
@@ -350,16 +352,21 @@ def _character(path: Path) -> dict[str, np.ndarray]:
   return read_vrm(path)
 
 
-def labels(path: Path, model: str) -> Labels:
-  """The facts in `<segment>.json`, if any. Without a text, the motion is a dance."""
-  facts = json.loads(path.with_suffix(".json").read_text()) if path.with_suffix(".json").exists() else {}
+def read_facts(path: Path) -> dict:
+  """Return the facts in `<segment>.json`, if any."""
+  return json.loads(path.with_suffix(".json").read_text()) if path.with_suffix(".json").exists() else {}
+
+
+def labels(facts: dict, segment: str, model: str) -> Labels:
+  """Return the labels of a motion from its facts. Without a text, the motion is a dance."""
   properties = {key: facts[key] for key in ("title", "author", "url") if key in facts} | {"vmd_model": model}
   flags = {"mirror": False, "keyword_ok": True}
-  return Labels([(0.0, facts.get("text", "dance"))], path.stem, flags, properties=properties)
+  return Labels([(0.0, facts.get("text", "dance"))], segment, flags, properties=properties)
 
 
 def read_take(path: Path, root: Path) -> Take:
-  vmd = read_vmd(path)
+  vmd, facts = read_vmd(path), read_facts(path)
+  fps = float(facts.get("fps", FPS))
   tpose, apose = rest_pose(_character(root / CHARACTER))
   frames = np.arange(vmd.frames)
   keyed = [vmd_name for _, vmd_name, _, _ in BONES if vmd_name in vmd.keys]
@@ -393,11 +400,11 @@ def read_take(path: Path, root: Path) -> Take:
     parents=np.array([shown.index(parents[index]) if parents[index] >= 0 else -1 for index in shown]),
     rest_pos=tpose[shown],
     rest_quat=wxyz(rest[shown]),
-    fps=float(FPS),
+    fps=fps,
     pos=pos[:, shown],
     quat=wxyz(world[:, shown]),
     filled=np.zeros(vmd.frames, dtype=bool),
   )
   info = {"model": vmd.model, "bone_names": keyed, "unit_m": UNIT, "arm_angle_deg": ARM_ANGLE, "character": CHARACTER}
-  base = Base(info, {name: np.concatenate(values, axis=1) for name, values in channels.items()}, float(FPS))
-  return Take(base, human, None, labels(path, vmd.model))
+  base = Base(info, {name: np.concatenate(values, axis=1) for name, values in channels.items()}, fps)
+  return Take(base, human, None, labels(facts, path.stem, vmd.model))

@@ -16,6 +16,7 @@ from ..layers import motion_properties, read_human, read_text, write_base, write
 from ..objects import repair_objects
 from ..recording import ROBOT_LAYER, open_recording, read_recording, recording_path
 from ..retarget import (
+  Solution,
   joint_names,
   load_robot,
   read_robot,
@@ -24,13 +25,22 @@ from ..retarget import (
   span_rows,
   write_robot,
 )
-from ..s0 import Kinematics, drop_reason, feasibility, span_fields, write_s0
+from ..s0 import FPS, Kinematics, drop_reason, feasibility, span_fields, write_s0
 from ..sources import SOURCES
 from ..spans import fill_jumps, human_spans, jumps_per_min, kept_spans, read_spans, write_spans
-from ..viz import dataset_meshes, robot_tree, write_assets, write_blueprint, write_viz
+from ..viz import (
+  dataset_meshes,
+  robot_tree,
+  write_assets,
+  write_audio,
+  write_blueprint,
+  write_camera,
+  write_camera_blueprint,
+  write_viz,
+)
 
 SOURCE_LAYERS = ("base", "human")
-ROBOT_LAYERS = (ROBOT_LAYER, "s0", "viz")
+ROBOT_LAYERS = (ROBOT_LAYER, "s0", "viz", "camera", "audio")
 WORKER_SEGMENTS = 32
 
 
@@ -80,6 +90,29 @@ def robot_state():
   return robot, joint_names(robot), Kinematics(robot.model_path), robot_tree()
 
 
+def camera_layer(job: Job, solutions: list[Solution], duration: float, properties: dict[str, dict]) -> None:
+  source, time_scale = SOURCES[job.dataset], solutions[0].time_scale
+  if job.root is None or not hasattr(source, "read_camera"):
+    return
+  time = np.arange(np.floor(time_scale * duration * FPS + 1e-9) + 1) / FPS / time_scale
+  camera = source.read_camera(job.root, job.segment, time)
+  if camera is None:
+    return
+  with open_recording(job.out, "camera", job.segment, properties) as stream:
+    write_camera(stream, solutions, time, camera)
+
+
+def audio_layer(job: Job, solutions: list[Solution], properties: dict[str, dict]) -> None:
+  source = SOURCES[job.dataset]
+  if job.root is None or not hasattr(source, "read_audio"):
+    return
+  audio = source.read_audio(job.root, job.segment)
+  if audio is None:
+    return
+  with open_recording(job.out, "audio", job.segment, properties) as stream:
+    write_audio(stream, solutions, audio)
+
+
 def robot_layers(job: Job) -> list[dict]:
   robot, names, kinematics, tree = robot_state()
   recording = read_recording(recording_path(job.out, "human", job.segment))
@@ -105,6 +138,10 @@ def robot_layers(job: Job) -> list[dict]:
     with open_recording(job.out, "viz", job.segment, properties) as stream:
       text = read_text(recording_path(job.out, "base", job.segment))
       write_viz(stream, tree, names, solutions, spans, human, objects, text)
+  if "camera" in job.layers:
+    camera_layer(job, solutions, (len(human.pos) - 1) / human.fps, properties)
+  if "audio" in job.layers:
+    audio_layer(job, solutions, properties)
   return span_rows(job.segment, solutions)
 
 
@@ -189,11 +226,13 @@ def build(options: Build) -> None:
     kept = kept_spans(read_spans(human_table))
     candidates = kept.keys() & selected if selected is not None else kept
     names = sorted(name for name in candidates if recording_path(out, "human", name).exists())[: options.limit or None]
-    jobs = [Job(options.dataset, name, None, None, out, options.layers, kept[name]) for name in names]
+    jobs = [Job(options.dataset, name, None, root, out, options.layers, kept[name]) for name in names]
     rows = run_all(jobs, options.workers, "robot layers", out, options.threads)
     if ROBOT_LAYER in options.layers:
       merge_spans(out / "spans" / f"{ROBOT_LAYER}.parquet", rows)
     write_blueprint(out)
+    if (out / "camera").exists():
+      write_camera_blueprint(out)
   summary = {
     "dataset": options.dataset,
     "layers": list(options.layers),

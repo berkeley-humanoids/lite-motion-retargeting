@@ -19,7 +19,7 @@ of the segments.
 - World: z up, metres, right-handed, the floor at z = 0.
 - Recordings store quaternions as xyzw (Rerun). Python arrays in this repo are wxyz.
 - Timelines: `time` (duration, seconds) in every layer, on the clock of that layer: human time in base and human,
-  robot time in lite_pro, s0 and viz. `step` (sequence, 50 Hz index, `time = step / 50`) in s0.
+  robot time in lite_pro, s0, viz, camera and audio. `step` (sequence, 50 Hz index, `time = step / 50`) in s0.
 - Each segment stores `time_scale` in its retargeting properties. Robot time equals `time_scale * human time`.
   MMD keeps `time_scale = 1` to stay in sync with music. Other sources use `sqrt(s)` for robot-to-human scale s.
 - The robot frames sit on the 50 Hz steps of robot time, in lite_pro and s0 alike: frame `step` is at robot time `step / 50`
@@ -41,6 +41,8 @@ of the segments.
 | lite_pro | time (robot) | `/lite_pro/info` (joint names), `/lite_pro/spans` (start, frames, floor, object names and solver facts of each span), `/lite_pro/root`, `/lite_pro/joint_positions` (50 Hz) |
 | s0 | time (robot), step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
 | viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
+| camera | time (robot) | `/camera` (pose), `/camera/lens` (pinhole), only for takes with a camera file (50 Hz) |
+| audio | time (robot) | `/audio` (the sound file, logged at the time at which it starts), only for takes with music |
 
 The layer that omniroto fills is named after its robot: `lite_pro` holds the motion of the Berkeley Humanoid Lite Pro.
 

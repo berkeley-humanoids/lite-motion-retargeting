@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 from scipy.interpolate import CubicSpline
@@ -54,6 +55,21 @@ class Labels:
   split: str | None = None
   trials: list[tuple[float, float, str]] = field(default_factory=list)
   properties: dict = field(default_factory=dict)
+
+
+@dataclass
+class Audio:
+  """The music of a take: a sound file, and the human time at which it starts."""
+
+  path: Path
+  start: float
+
+
+@dataclass
+class Camera:
+  pos: np.ndarray
+  quat: np.ndarray
+  fov_y: np.ndarray
 
 
 @dataclass

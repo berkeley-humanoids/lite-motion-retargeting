@@ -10,7 +10,7 @@ import rerun.chunk as rc
 
 APPLICATION_ID = "lite-motion-dataset"
 ROBOT_LAYER = "lite_pro"
-LAYERS = ("base", "human", ROBOT_LAYER, "s0", "viz")
+LAYERS = ("base", "human", ROBOT_LAYER, "s0", "viz", "camera", "audio")
 TIMELINES = ("time", "step")
 
 

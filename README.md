@@ -26,7 +26,7 @@ Omniroto solves at that rate.
 | `robomocap` | 4,746 sessions, 120 Hz | Nokov, 23 joints, objects | 19 bodies + objects | OmniRoto | CC BY 4.0, credit BitRobot |
 | `omomo` | 5,882 sequences, 30 Hz | SMPL-X, 24 joints, objects | 19 bodies + objects | OmniRoto | no stated terms: keep private |
 | `hiphi` | 17,626 BVH (mirrors left out), 90 Hz | Noitom, 55 joints, objects | 19 bodies + objects | OmniRoto | ModalityNet Open Research License: non-commercial, no redistribution, credit HiPHI, Noitom Robotics |
-| `mmd_motions` | VMD files, 30 or 60 Hz | MMD semi-standard bones on a VRM character, 34 joints | 19 bodies | roto | the terms of each motion author, mostly no redistribution: keep private |
+| `mmd` | VMD files, 30 or 60 Hz | MMD semi-standard bones on a VRM character, 34 joints | 19 bodies | roto | the terms of each motion author, mostly no redistribution: keep private |
 
 RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
 recovery. See [source inputs](docs/sources.md) for preparation and conventions.
@@ -52,6 +52,11 @@ uv run build --dataset seed --out motion_rrd/seed --layers s0 viz --workers 48  
 uv run serve --datasets lafan1=motion_rrd/lafan1          # catalog server on 127.0.0.1:51234
 rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 ```
+
+A dataset with a `camera` layer has a second blueprint, `camera`, in the blueprint menu of the top bar. It shows the
+robot through the authored camera. Drag the view to leave the camera, and reset the blueprint to follow it again.
+
+A dataset with an `audio` layer shows the waveform of the music below both views, and plays it with the dance.
 
 `--segments` and `--limit` build part of a dataset. A failed segment goes to `failed.txt`, and the build goes on. The
 `viz` layer draws the human on robot time, in step with the robot.

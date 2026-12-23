@@ -27,7 +27,8 @@ from .spans import SHORT_GAP, longer
 ROBOT_STATURE = 1.42
 SOMA_RIG = CACHE / "soma_rig.npz"
 OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
-REAL_TIME_SOURCES = ("mmd_motions",)
+REAL_TIME_SOURCES = ("mmd",)
+AUTHORED_FLOOR_SOURCES = ("mmd",)
 OMNI_MAX_ITER = 100
 PARKED = 10.0
 FPS = 50
@@ -98,6 +99,26 @@ def soma_clip(names: list[str], rotation: np.ndarray, pos: np.ndarray, robot: Ro
     heel=foot_points[:, 2:] - down,
   )
   return Clip(source=source, name="span", info=dict(scale=scale, source_floor=floor), files={"soma_rig": SOMA_RIG})
+
+
+def rest_floor(rest_pos: np.ndarray, robot: Robot) -> float:
+  soma = soma_reader.bound_rig(robot, SOMA_RIG)
+  offsets, weights, _ = body19.rest_skin(soma, rest_pos)
+  vertices = body19.skin(rest_pos[None], np.eye(3)[None, None].repeat(len(rest_pos), axis=1), offsets, weights)
+  feet = np.isin(robot.slots["body_names"], robot.slots["foot_body_names"])
+  return float(soma_reader.slot_points(vertices, soma)[0, feet, 2].min())
+
+
+def on_authored_floor(clip: Clip, z0: float) -> Clip:
+  """Put the floor at `z0` in place of the estimate, which takes a dip of the toes below the stage for the floor."""
+  estimate = clip.info["source_floor"]
+  up = np.array([0.0, 0.0, clip.info["scale"] * (estimate["z0"] - z0)])
+  source = clip.source
+  return replace(
+    clip,
+    source=replace(source, targets=source.targets + up, toe=source.toe + up, heel=source.heel + up),
+    info=clip.info | {"source_floor": estimate | {"z0": z0, "estimated_z0": estimate["z0"], "note": "ok"}},
+  )
 
 
 def body19_clip(
@@ -175,6 +196,8 @@ def solve_span(
     clip = soma_clip(human.names, *sample(human, lo, hi, frames, joints), robot)
   else:
     clip = body19_clip(human, objects if omni else None, lo, hi, frames, joints, scale, robot, meshes)
+  if source in AUTHORED_FLOOR_SOURCES:
+    clip = on_authored_floor(clip, rest_floor(human.rest_pos[joints].astype(np.float64), robot))
   problem = roto.build_problem(clip, robot)
   qpos, info = (
     roto.omni.solve(problem, roto.omni.OmniConfig(max_iter=OMNI_MAX_ITER))

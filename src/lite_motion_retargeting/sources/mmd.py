@@ -6,12 +6,16 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ..human import Base, Human, Labels, Take, wxyz
+from ..human import Audio, Base, Camera, Human, Labels, Take, wxyz
 from .vmd import Vmd, read_vmd, sample_bone
 from .vmd import bezier as bezier
+from .vmd_camera import camera_pose, read_camera_keys, sample_camera
 
 FPS = 30
 CHARACTER = "character.vrm"
+CAMERAS = "cameras"
+AUDIO = "audio"
+AUDIO_SUFFIXES = (".ogg", ".mp3", ".flac", ".m4a", ".wav")
 UNIT = 0.065
 ARM_ANGLE = 35.0
 TO_WORLD = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
@@ -241,11 +245,44 @@ def labels(facts: dict, segment: str, model: str) -> Labels:
   return Labels([(0.0, facts.get("text", "dance"))], segment, flags, properties=properties)
 
 
-def read_take(path: Path, root: Path) -> Take:
-  vmd, facts = read_vmd(path), read_facts(path)
-  fps = float(facts.get("fps", FPS))
+def rate(path: Path) -> float:
+  fps = float(read_facts(path).get("fps", FPS))
   if not np.isfinite(fps) or fps <= 0:
     raise ValueError(f"{path}: fps must be positive and finite")
+  return fps
+
+
+def camera_path(root: Path, segment: str) -> Path:
+  return root / CAMERAS / f"{segment}.vmd"
+
+
+def read_camera(root: Path, segment: str, time: np.ndarray) -> Camera | None:
+  """The camera of a take at `time` (human seconds), in the frame and metres of the human layer."""
+  path = camera_path(root, segment)
+  if not path.exists():
+    return None
+  take = root / path.name
+  facts = read_facts(take)
+  frames = (time * rate(take) - float(facts.get("camera_start", 0.0))) * float(facts.get("camera_rate", 1.0))
+  values = sample_camera(read_camera_keys(path), frames)
+  values[:, 1] += float(facts.get("camera_height", 0.0))
+  pos, rotation = camera_pose(values)
+  return Camera(pos * UNIT, wxyz(rotation), np.radians(values[:, 7]))
+
+
+def read_audio(root: Path, segment: str) -> Audio | None:
+  """The music of a take. It starts with the dance unless `audio_start` (seconds) says otherwise."""
+  paths = [path for path in (root / AUDIO / f"{segment}{suffix}" for suffix in AUDIO_SUFFIXES) if path.exists()]
+  if not paths:
+    return None
+  if len(paths) > 1:
+    raise ValueError(f"{segment}: more than one sound file: {', '.join(path.name for path in paths)}")
+  return Audio(paths[0], float(read_facts(root / f"{segment}.vmd").get("audio_start", 0.0)))
+
+
+def read_take(path: Path, root: Path) -> Take:
+  vmd, facts = read_vmd(path), read_facts(path)
+  fps = rate(path)
   tpose, apose = rest_pose(_character(root / CHARACTER))
   frames = np.arange(vmd.frames)
   keyed = [vmd_name for _, vmd_name, _, _ in BONES if vmd_name in vmd.keys]

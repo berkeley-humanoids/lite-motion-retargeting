@@ -11,7 +11,7 @@ Keep restricted inputs and derived datasets private. The README lists credits an
 | hiphi | Accept the HiPHI terms and sign into Hugging Face. Originals require about 430 GB. The reader skips mirrors and uses Spine1 for a short spine. |
 | robomocap | BitRobot sessions use the rate from `meta.json` and offsets from `motions/skeleton.npz`. Keep marker tracks with the object tracks. |
 | omomo | Place the [release](https://github.com/lijiaman/omomo_release) at `omomo_data.tar.gz` and licensed SMPL-X 1.1 models at `smplx/SMPLX_FEMALE.npz` and `smplx/SMPLX_MALE.npz`. Only unpack trusted inputs. |
-| mmd_motions | Supply a VRM 1.0 humanoid as `character.vrm` and one ASCII-named `SEGMENT.vmd` per dance. |
+| mmd | Supply a VRM 1.0 humanoid as `character.vrm` and one ASCII-named `SEGMENT.vmd` per dance. |
 
 ## MMD
 
@@ -22,6 +22,19 @@ The VMD decoder reads bone curves and IK switches. The MMD reader maps the chara
 at 0.065 metres per motion unit. It lowers the pelvis for straight-leg overreach when possible. The base layer
 retains stage placement and finger keys. Human and robot playback omit the stage transform so camera cuts
 do not teleport the dancer.
+
+A camera VMD goes to `cameras/SEGMENT.vmd`, on the clock of the dance. The `camera` layer holds it in the robot frame:
+its position takes the scale and floor of the retargeting, so the robot fills the picture as the dancer does. Two keys
+on successive frames are a cut. If the camera was made for a taller or shorter model, set `camera_height` in
+`SEGMENT.json` to raise it by that many motion units. The eyes of Lite Pro stand at 19.7 units. If it was made
+for another cut of the song, set `camera_start` to the motion frame at which the camera starts and `camera_rate` to its
+speed on the clock of the dance. A camera that follows a dancer whose stage bone moves needs that move taken out, as
+playback omits it. Add a camera to a built dataset with
+`uv run build --dataset mmd --out motion_rrd/mmd --layers camera --segments SEGMENT`.
+
+Music goes to `audio/SEGMENT.ogg` (or `.mp3`, `.flac`, `.m4a`, `.wav`), and the `audio` layer holds the file as it is. It
+starts with the dance, or at `audio_start` seconds if `SEGMENT.json` sets that. A negative value skips the start of the
+file.
 
 ## RoboMoCap
 

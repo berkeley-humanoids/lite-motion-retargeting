@@ -45,6 +45,8 @@ def main() -> None:
       dataset.register_asset(asset.as_uri())
     if (root / "blueprint.rbl").exists():
       dataset.register_blueprint((root / "blueprint.rbl").as_uri(), name="lite_pro")
+    if (root / "camera.rbl").exists():
+      dataset.register_blueprint((root / "camera.rbl").as_uri(), name="camera", set_default=False)
     for table in sorted((root / "spans").glob("*.parquet")):
       rows = pq.read_table(table)
       if chosen is not None:

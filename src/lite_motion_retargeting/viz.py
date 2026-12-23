@@ -6,13 +6,17 @@ import rerun as rr
 import rerun.blueprint as rrb
 from rerun.mjcf import MjcfTree
 
-from .human import BODY19, Human, Objects, body19_joints, matrices
+from .human import BODY19, Audio, Camera, Human, Objects, body19_joints, matrices
 from .recording import APPLICATION_ID, timelines, xyzw
 from .retarget import Solution
 from .robot import robot_dir
 from .s0 import FPS, Span
 
 WORLD = "world"
+CAMERA = "/camera"
+LENS = "/camera/lens"
+AUDIO = "/audio"
+CAMERA_IMAGE = (1920, 1080)
 DRAW_FPS = 30
 ROBOT_NAME = "lite_pro"
 BODY19_STICKS = (
@@ -175,22 +179,97 @@ def write_viz(
     )
 
 
-def write_blueprint(dataset: Path) -> None:
+def write_camera(stream: rr.RecordingStream, solutions: list[Solution], time: np.ndarray, camera: Camera) -> None:
+  """The camera at `time` (human seconds), placed around the robot as the source places it around the human."""
+  first = solutions[0]
+  span = np.searchsorted([solution.start for solution in solutions], time + 1e-6, side="right") - 1
+  floor = np.array([solution.floor for solution in solutions])[np.maximum(span, 0)]
+  indexes = timelines(first.time_scale * time)
+  pos = first.scale * (camera.pos - floor[:, None] * [0.0, 0.0, 1.0])
+  stream.send_columns(
+    CAMERA,
+    indexes=indexes,
+    columns=rr.Transform3D.columns(
+      translation=pos.astype(np.float32),
+      quaternion=xyzw(camera.quat),
+      child_frame=["camera"] * len(time),
+      parent_frame=[WORLD] * len(time),
+    ),
+  )
+  width, height = CAMERA_IMAGE
+  focal = height / 2.0 / np.tan(camera.fov_y / 2.0)
+  image_from_camera = np.zeros((len(time), 3, 3), dtype=np.float32)
+  image_from_camera[:, 0, 0] = image_from_camera[:, 1, 1] = focal
+  image_from_camera[:, :, 2] = [width / 2.0, height / 2.0, 1.0]
+  stream.send_columns(
+    LENS,
+    indexes=indexes,
+    columns=rr.Pinhole.columns(
+      image_from_camera=image_from_camera,
+      resolution=[CAMERA_IMAGE] * len(time),
+      camera_xyz=[rr.ViewCoordinates.RDF] * len(time),
+      child_frame=["camera_image"] * len(time),
+      parent_frame=["camera"] * len(time),
+    ),
+  )
+
+
+def write_audio(stream: rr.RecordingStream, solutions: list[Solution], audio: Audio) -> None:
+  """The music of the take. The viewer plays it from the time at which it is logged, at normal speed."""
+  sound = rr.AssetAudio(path=audio.path)
+  stream.send_columns(
+    AUDIO,
+    indexes=timelines(np.array([solutions[0].time_scale * audio.start])),
+    columns=rr.AssetAudio.columns(blob=sound.blob, media_type=sound.media_type.as_arrow_array().to_pylist()),
+  )
+
+
+def _with_audio(dataset: Path, view: rrb.View | rrb.Container) -> rrb.View | rrb.Container:
+  """A view only plays the music that it shows, so a dataset with music gets a strip with the waveform."""
+  if not (dataset / "audio").exists():
+    return view
+  return rrb.Vertical(view, rrb.AudioView(origin=AUDIO, name="Music"), row_shares=[8, 1])
+
+
+def write_camera_blueprint(dataset: Path) -> None:
   rrb.Blueprint(
-    rrb.Horizontal(
+    _with_audio(
+      dataset,
       rrb.Spatial3DView(
         origin="/",
-        name="Lite Pro",
-        contents=[f"/{ROBOT_NAME}/**", "/viz/**"],
+        name="Camera",
+        contents=[f"/{ROBOT_NAME}/**", "/viz/base", "/viz/joints/**", LENS],
         spatial_information=rrb.SpatialInformation(target_frame=WORLD),
-        overrides={"/viz/human/body19": rrb.EntityBehavior(visible=False)},
+        eye_controls=rrb.EyeControls3D(tracking_entity=LENS),
+        # The view needs the lens to follow it, but would draw its frustum around the picture.
+        overrides={LENS: rr.Pinhole.from_fields(color=[0, 0, 0, 0], line_width=0.0)},
       ),
-      rrb.Vertical(
-        rrb.TimeSeriesView(origin="/s0/velocity_labels", name="velocity labels"),
-        rrb.TextDocumentView(origin="/viz/text", name="task"),
-        row_shares=[3, 1],
+    ),
+    rrb.BlueprintPanel(state="collapsed"),
+    rrb.SelectionPanel(state="collapsed"),
+    rrb.TimePanel(state="collapsed", timeline="time"),
+  ).save(APPLICATION_ID, dataset / "camera.rbl")
+
+
+def write_blueprint(dataset: Path) -> None:
+  rrb.Blueprint(
+    _with_audio(
+      dataset,
+      rrb.Horizontal(
+        rrb.Spatial3DView(
+          origin="/",
+          name="Lite Pro",
+          contents=[f"/{ROBOT_NAME}/**", "/viz/**"],
+          spatial_information=rrb.SpatialInformation(target_frame=WORLD),
+          overrides={"/viz/human/body19": rrb.EntityBehavior(visible=False)},
+        ),
+        rrb.Vertical(
+          rrb.TimeSeriesView(origin="/s0/velocity_labels", name="velocity labels"),
+          rrb.TextDocumentView(origin="/viz/text", name="task"),
+          row_shares=[3, 1],
+        ),
+        column_shares=[3, 1],
       ),
-      column_shares=[3, 1],
     ),
     rrb.TimePanel(state="expanded", timeline="time"),
   ).save(APPLICATION_ID, dataset / "blueprint.rbl")

@@ -53,6 +53,10 @@ uv run serve --datasets lafan1=motion_rrd/lafan1          # catalog server on 12
 rerun rerun+http://localhost:51234                        # Rerun 0.44 viewer
 ```
 
+The same address works in a browser. Open `http://localhost:51234` for the catalog, or
+`http://localhost:51234/<dataset>/<segment>` for one motion, a link that stays valid when the server restarts. The
+server listens on 127.0.0.1 only. To reach it from other machines, forward the port over a private network.
+
 A dataset with a `camera` layer has a second blueprint, `camera`, in the blueprint menu of the top bar. It shows the
 robot through the authored camera. Drag the view to leave the camera, and reset the blueprint to follow it again.
 

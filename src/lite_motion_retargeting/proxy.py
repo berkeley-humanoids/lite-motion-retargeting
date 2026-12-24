@@ -48,9 +48,9 @@ class Proxy(grpc.GenericRpcHandler):
     return grpc.stream_stream_rpc_method_handler(forward)
 
 
-async def run(port: int, address: str, register: Callable[[str, str], Awaitable[None]]) -> None:
+async def start(address: str, register: Callable[[str, str], Awaitable[None]]) -> tuple[grpc.aio.Server, int]:
   server = grpc.aio.server(options=[*UNLIMITED, ("grpc.so_reuseport", 0)])
   server.add_generic_rpc_handlers((Proxy(address, register),))
-  server.add_insecure_port(f"127.0.0.1:{port}")
+  port = server.add_insecure_port("127.0.0.1:0")
   await server.start()
-  await server.wait_for_termination()
+  return server, port

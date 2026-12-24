@@ -11,8 +11,9 @@ import tyro
 from rerun.catalog import OnDuplicateSegmentLayer
 from rerun.experimental.spans import SpanTable
 
-from .. import proxy
+from .. import front
 from ..recording import LAYERS, recording_path
+from ..web import viewer_pages
 
 BATCH = 5000
 
@@ -70,6 +71,7 @@ def main() -> None:
       uris = [recording_path(root, layer, segment).as_uri() for layer in layers]
       dataset.register(uris, layer_name=layers, on_duplicate=OnDuplicateSegmentLayer.SKIP).wait()
 
-  print(f"ready on 127.0.0.1:{options.port}", flush=True)
   address = server.url().partition("://")[2]
-  asyncio.run(proxy.run(options.port, address, lambda *opened: asyncio.to_thread(register, *opened)))
+  names = {dataset.name: entry for entry, (dataset, _, _) in served.items()}
+  pages = viewer_pages()
+  asyncio.run(front.run(options.port, address, lambda *opened: asyncio.to_thread(register, *opened), names, pages))

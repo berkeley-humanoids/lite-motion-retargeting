@@ -12,6 +12,7 @@ dependencies = [
   "huggingface_hub>=1.0",
   "joblib>=1.5",
   "tyro>=0.9",
+  "aiohttp>=3.14.5",
 ]
 
 [dependency-groups]

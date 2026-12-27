@@ -55,6 +55,7 @@ class Labels:
   split: str | None = None
   trials: list[tuple[float, float, str]] = field(default_factory=list)
   properties: dict = field(default_factory=dict)
+  dropped: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 @dataclass

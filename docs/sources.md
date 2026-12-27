@@ -11,6 +11,7 @@ Keep restricted inputs and derived datasets private. The README lists credits an
 | hiphi | Accept the HiPHI terms and sign into Hugging Face. Originals require about 430 GB. The reader skips mirrors and uses Spine1 for a short spine. |
 | robomocap | BitRobot sessions use the rate from `meta.json` and offsets from `motions/skeleton.npz`. Keep marker tracks with the object tracks. |
 | omomo | Place the [release](https://github.com/lijiaman/omomo_release) at `omomo_data.tar.gz` and licensed SMPL-X 1.1 models at `smplx/SMPLX_FEMALE.npz` and `smplx/SMPLX_MALE.npz`. Only unpack trusted inputs. |
+| parahome | The download fetches the 3 GB release and converts it. Place the SMPL-X models as for omomo. |
 | mmd | Supply a VRM 1.0 humanoid as `character.vrm` and one ASCII-named `SEGMENT.vmd` per dance. |
 
 ## MMD
@@ -43,6 +44,27 @@ rigid-body frame remains visible through its markers. Only placed objects with a
 poses enter the solve. Some source tracks still overlap the actor's legs. In the earlier 1,323-session comparison
 the marker correction reduced jumps of at least 5 cm from 1,127 to 596 overall, while 93 sessions got worse.
 The reader does not discard a track solely because a leg intersects it.
+
+## ParaHome
+
+38 people do household activities in one room, 8.1 hours in 207 sequences. The release is pickled, so the download reads
+it with an unpickler that accepts only arrays and tensors. It also merges the vertices of the scanned meshes, up to
+120 MB each, on a grid of 100 cells along the diagonal. An articulated object is one object per part.
+
+The SMPL-X fits jitter by 1 to 2 mm above 5 Hz, and the joints of the release do not. `cleanup.py` takes that out with
+a 5 Hz low-pass that adds no delay. The hands then follow the joints of the release more closely, also in the fastest
+motion.
+
+The wrists follow the joints of the release to about a centimetre, but the feet do not follow the floor: they stand up
+to 3 cm above it, sink 3 to 10 cm into it in a crouch, and wander. `cleanup.py` holds each resting foot in place at its
+rest height, and makes it flat if it tilts by less than 15 degrees. Inverse kinematics of the leg takes up the change.
+Where a leg is too short, the whole upper body sinks with it, by a median of 8 mm and a 95th percentile of 35 mm. That
+also lowers the hands against the objects. The base layer keeps the poses of the release.
+
+The solve uses only the objects that people carry (`SOLVED_OBJECTS`). omniroto takes an object as its convex hull, and
+people reach into the furniture. All objects are in the human and viz layers. The time on the chair is dropped as
+`seated`, because the robot scene has no chair. That is a pelvis less than 0.72 m above the ankles and 0.45 m from the
+middle of the chair. People sit up to 0.41 m from it, and hardly anyone crouches within 0.5 m.
 
 ## Adding a reader
 

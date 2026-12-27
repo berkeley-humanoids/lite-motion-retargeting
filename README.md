@@ -27,6 +27,7 @@ Omniroto solves at that rate.
 | `omomo` | 5,882 sequences, 30 Hz | SMPL-X, 24 joints, objects | 19 bodies + objects | OmniRoto | no stated terms: keep private |
 | `hiphi` | 17,626 BVH (mirrors left out), 90 Hz | Noitom, 55 joints, objects | 19 bodies + objects | OmniRoto | ModalityNet Open Research License: non-commercial, no redistribution, credit HiPHI, Noitom Robotics |
 | `mmd` | VMD files, 30 or 60 Hz | MMD semi-standard bones on a VRM character, 34 joints | 19 bodies | roto | the terms of each motion author, mostly no redistribution: keep private |
+| `parahome` | 207 sequences of household activities, 30 Hz | SMPL-X, 52 joints with fingers, objects | 19 bodies + hand-held objects | OmniRoto | CC BY-NC-SA 4.0, credit ParaHome, SNU VCLab |
 
 RoboMoCap uses four families: locomotion primitives, locomotion posture and dynamics, locomanipulation, and dynamic and
 recovery. See [source inputs](docs/sources.md) for preparation and conventions.

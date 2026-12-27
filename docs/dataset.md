@@ -72,11 +72,12 @@ Every body is filled, fingers too, and `/human/filled` marks the filled frames.
 | Reason | When |
 | --- | --- |
 | `filled` | More than 0.5 s in a row is filled (no pose, or a pose that jumped). |
+| `seated` | A chair carries the person (ParaHome). The human layer keeps this time. |
 | `jump` | A body turns faster than 30 rad/s between two frames, at a jump that the fill could not remove. |
 
-A `trial` is an annotated trial, and a `reset` is the time outside the trials (RoboMoCap). The actor walks back or puts
-the objects back there, so the task text does not describe the motion. A kept span runs through both. To use only the
-trials, take the parts of the robot spans inside the `trial` rows.
+A `trial` is an annotated trial, and a `reset` is the time outside the trials (RoboMoCap, ParaHome). The RoboMoCap
+actor walks back or puts the objects back there, so the task text does not describe the motion. A kept span runs
+through both. To use only the trials, take the parts of the robot spans inside the `trial` rows.
 
 A lost object does not drop a span. `/human/objects/state` tells how each object pose was found: 0 tracked, 1 resting,
 2 in the hands, 3 lost. The pose of a lost object is a blend between two tracked poses. If an object is lost for more
@@ -90,5 +91,5 @@ its scale, floor, mode, solver facts and omniroto QA record (JSON).
 ## Splits
 
 A source split is kept (RoboMoCap, OMOMO). Otherwise a fixed hash of the group key gives 90% train, 5% val and 5% test.
-Takes of one group (a SEED take, its mirror and its cuts) get one split. The HiPHI group is the performer, so a test
-performer has no motion in training.
+Takes of one group (a SEED take, its mirror and its cuts) get one split. The HiPHI and ParaHome group is the performer,
+so a test performer has no motion in training.

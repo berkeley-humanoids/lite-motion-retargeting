@@ -26,7 +26,7 @@ from .spans import SHORT_GAP, longer
 
 ROBOT_STATURE = 1.42
 SOMA_RIG = CACHE / "soma_rig.npz"
-OMNI_SOURCES = ("robomocap", "omomo", "hiphi")
+OMNI_SOURCES = ("robomocap", "omomo", "hiphi", "parahome")
 REAL_TIME_SOURCES = ("mmd",)
 AUTHORED_FLOOR_SOURCES = ("mmd",)
 OMNI_MAX_ITER = 100

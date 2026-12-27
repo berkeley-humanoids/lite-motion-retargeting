@@ -120,6 +120,8 @@ def robot_layers(job: Job) -> list[dict]:
   motion = recording.properties["motion"]
   if ROBOT_LAYER in job.layers:
     meshes = dataset_meshes(job.out)
+    solved = getattr(SOURCES[job.dataset], "SOLVED_OBJECTS", meshes.keys())
+    meshes = {kind: mesh for kind, mesh in meshes.items() if kind in solved}
     solutions = [solve_span(human, objects, start, end, job.dataset, robot, meshes) for start, end in job.kept]
   else:
     _, solutions = read_robot(read_recording(recording_path(job.out, ROBOT_LAYER, job.segment)))

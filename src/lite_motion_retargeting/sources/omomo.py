@@ -43,6 +43,12 @@ SMPLX_JOINTS = (
   "right_wrist",
 )
 SMPLX_HANDS = {"left_middle1": 28, "right_middle1": 43}
+SMPLX_FINGERS = {
+  f"{side}_{finger}{joint + 1}": first + 3 * index + joint
+  for side, first in (("left", 25), ("right", 40))
+  for index, finger in enumerate(("index", "middle", "pinky", "ring", "thumb"))
+  for joint in range(3)
+}
 SMPLX_TO_WORLD = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 
 
@@ -112,10 +118,15 @@ def smplx_model(path: Path) -> dict[str, np.ndarray]:
 
 
 def smplx_human(
-  model: dict[str, np.ndarray], betas: np.ndarray, poses: np.ndarray, trans: np.ndarray, fps: float
+  model: dict[str, np.ndarray],
+  betas: np.ndarray,
+  poses: np.ndarray,
+  trans: np.ndarray,
+  fps: float,
+  hands: dict[str, int] = SMPLX_HANDS,
 ) -> Human:
-  names = list(SMPLX_JOINTS) + list(SMPLX_HANDS)
-  indexes = list(range(len(SMPLX_JOINTS))) + list(SMPLX_HANDS.values())
+  names = list(SMPLX_JOINTS) + list(hands)
+  indexes = list(range(len(SMPLX_JOINTS))) + list(hands.values())
   parents = np.array([-1, *(indexes.index(parent) for parent in model["kintree_table"][0, indexes[1:]])])
   vertices = model["v_template"] + model["shapedirs"][:, :, : len(betas)] @ betas
   rest_joints = model["J_regressor"][indexes] @ vertices

@@ -40,7 +40,7 @@ of the segments.
 | human | time (human) | `/human/info` (body names, parents), `/human/rest` (T-pose), `/human/poses` (world pose of each body), `/human/filled`, `/human/objects/{info,poses,valid,held_by,state,markers}` |
 | lite_pro | time (robot) | `/lite_pro/info` (joint names), `/lite_pro/spans` (start, frames, floor, object names and solver facts of each span), `/lite_pro/root`, `/lite_pro/joint_positions` (50 Hz) |
 | s0 | time (robot), step | `/s0/info`, `/s0/root`, `/s0/root_velocity`, `/s0/joint_positions`, `/s0/joint_velocities`, `/s0/key_bodies`, `/s0/velocity_labels`, `/s0/masks` (50 Hz) |
-| viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{boxes,markers}`, `/viz/contacts`, `/viz/text` |
+| viz | time (robot) | `/viz/base`, `/viz/joints/<joint>` (robot), `/viz/human/skeleton`, `/viz/human/body19` (hidden by default), `/viz/objects/{shapes/<object>,boxes,markers}`, `/viz/contacts`, `/viz/text` |
 | camera | time (robot) | `/camera` (pose), `/camera/lens` (pinhole), only for takes with a camera file (50 Hz) |
 | audio | time (robot) | `/audio` (the sound file, logged at the time at which it starts), only for takes with music |
 

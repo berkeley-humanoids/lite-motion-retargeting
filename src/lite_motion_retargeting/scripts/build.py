@@ -118,14 +118,18 @@ def robot_layers(job: Job) -> list[dict]:
   recording = read_recording(recording_path(job.out, "human", job.segment))
   human, objects = read_human(recording)
   motion = recording.properties["motion"]
+  meshes = dataset_meshes(job.out)
+  solved = getattr(SOURCES[job.dataset], "SOLVED_OBJECTS", meshes.keys())
   if ROBOT_LAYER in job.layers:
-    meshes = dataset_meshes(job.out)
-    solved = getattr(SOURCES[job.dataset], "SOLVED_OBJECTS", meshes.keys())
-    meshes = {kind: mesh for kind, mesh in meshes.items() if kind in solved}
-    solutions = [solve_span(human, objects, start, end, job.dataset, robot, meshes) for start, end in job.kept]
+    carried = {kind: mesh for kind, mesh in meshes.items() if kind in solved}
+    solutions = [solve_span(human, objects, start, end, job.dataset, robot, carried) for start, end in job.kept]
+    retargeting = retargeting_properties(solutions)
   else:
-    _, solutions = read_robot(read_recording(recording_path(job.out, ROBOT_LAYER, job.segment)))
-  properties = {"motion": motion, "retargeting": retargeting_properties(solutions)}
+    solved_before = read_recording(recording_path(job.out, ROBOT_LAYER, job.segment))
+    _, solutions = read_robot(solved_before)
+    # Another version of omniroto can be installed now than the one that solved the take.
+    retargeting = solved_before.properties["retargeting"]
+  properties = {"motion": motion, "retargeting": retargeting}
   if ROBOT_LAYER in job.layers:
     with open_recording(job.out, ROBOT_LAYER, job.segment, properties) as stream:
       write_robot(stream, names, solutions)
@@ -139,7 +143,7 @@ def robot_layers(job: Job) -> list[dict]:
   if "viz" in job.layers:
     with open_recording(job.out, "viz", job.segment, properties) as stream:
       text = read_text(recording_path(job.out, "base", job.segment))
-      write_viz(stream, tree, names, solutions, spans, human, objects, text)
+      write_viz(stream, tree, names, solutions, spans, human, objects, text, meshes, meshes.keys() - solved)
   if "camera" in job.layers:
     camera_layer(job, solutions, (len(human.pos) - 1) / human.fps, properties)
   if "audio" in job.layers:

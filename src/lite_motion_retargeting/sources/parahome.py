@@ -12,6 +12,7 @@ import numpy as np
 
 from ..cleanup import plant_feet, smooth_poses
 from ..human import Base, Human, Labels, Objects, Take, wxyz
+from ..meshes import merge_vertices, read_obj
 from ..spans import fill_jumps, longer
 from .omomo import SMPLX_FINGERS, smplx_human, smplx_model
 
@@ -112,22 +113,8 @@ class _Tensors(pickle.Unpickler):
 
 
 def simplify_obj(text: str, cells: int = MESH_CELLS) -> str:
-  """Merge the vertices in each cell of a grid with `cells` cells along the diagonal of the mesh."""
-  lines = [line.split() for line in text.splitlines()]
-  vertices = np.asarray([line[1:4] for line in lines if line and line[0] == "v"], dtype=np.float64)
-  faces = np.asarray([[corner.split("/")[0] for corner in line[1:4]] for line in lines if line and line[0] == "f"])
-  low = vertices.min(axis=0)
-  cell = np.linalg.norm(vertices.max(axis=0) - low) / cells
-  _, merged, count = np.unique(((vertices - low) / cell).astype(int), axis=0, return_inverse=True, return_counts=True)
-  merged = merged.reshape(-1)
-  centers = np.stack([np.bincount(merged, vertices[:, axis]) for axis in range(3)], axis=1) / count[:, None]
-  faces = merged[faces.astype(int) - 1]
-  whole = (faces != np.roll(faces, 1, axis=1)).all(axis=1)
-  faces = faces[whole]
-  # Start each face at its lowest vertex. The two sides of a thin sheet keep their opposite windings.
-  turns = (faces.argmin(axis=1)[:, None] + np.arange(3)) % 3
-  faces = np.unique(np.take_along_axis(faces, turns, axis=1), axis=0)
-  rows = [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in centers]
+  vertices, faces = merge_vertices(*read_obj(text), cells)
+  rows = [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in vertices]
   rows += [f"f {a} {b} {c}" for a, b, c in faces + 1]
   return "\n".join(rows) + "\n"
 

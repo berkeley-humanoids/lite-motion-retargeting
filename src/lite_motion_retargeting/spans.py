@@ -96,6 +96,7 @@ def human_spans(segment: str, human: Human, labels: Labels) -> list[dict]:
   frames = len(human.pos)
   short = round(SHORT_GAP * human.fps)
   dropped = {"jump": jump_frames(human.quat, human.fps), "filled": longer(human.filled, short)}
+  dropped |= labels.dropped
 
   spans = [("dropped", reason, "", a, b) for reason, mask in dropped.items() for a, b in runs(mask)]
   spans += [("kept", "", "", a, b) for a, b in runs(~np.any(list(dropped.values()), axis=0))]

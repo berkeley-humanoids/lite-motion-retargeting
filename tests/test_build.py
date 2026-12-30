@@ -84,3 +84,34 @@ def test_failed_source_does_not_resolve_an_old_recording(tmp_path, monkeypatch):
   assert not attempted
   assert read_spans(table) == old
   assert "no MOTION section" in (tmp_path / "failed.txt").read_text()
+
+
+def test_a_rebuilt_layer_keeps_the_version_that_solved_the_take(tmp_path, monkeypatch):
+  from test_layers import random_take
+
+  from lite_motion_retargeting.human import BODY19, Labels
+  from lite_motion_retargeting.layers import motion_properties, write_human
+  from lite_motion_retargeting.recording import open_recording, read_recording
+  from lite_motion_retargeting.retarget import Solution, write_robot
+  from lite_motion_retargeting.scripts import build
+
+  human, _ = random_take(frames=25, joints=19)
+  human.names = list(BODY19["lafan1"].values())
+  human.parents = np.arange(19) - 1
+  labels = Labels([(0.0, "Walk.")], "g", {"keyword_ok": True})
+  motion = {"motion": motion_properties("lafan1", human, None, labels, 0.0)}
+  solved = {"scale": 0.8, "time_scale": 1.0, "omniroto_commit": "the old one"}
+  qpos = np.zeros((25, 9))
+  qpos[:, 3] = 1
+  with open_recording(tmp_path, "human", "take", motion) as stream:
+    write_human(stream, human, None)
+  with open_recording(tmp_path, "lite_pro", "take", {**motion, "retargeting": solved}) as stream:
+    write_robot(stream, ["a", "b"], [Solution(0.0, 0.8, 1.0, 0.0, qpos, [], {"mode": "roto"})])
+  monkeypatch.setattr(build, "robot_state", lambda: (None, [], None, None))
+  monkeypatch.setattr(build, "span_fields", lambda *args: None)
+  monkeypatch.setattr(build, "read_text", lambda path: [])
+  monkeypatch.setattr(build, "write_viz", lambda *args: None)
+  monkeypatch.setattr(build, "span_rows", lambda *args: [])
+  build.robot_layers(build.Job("lafan1", "take", None, None, tmp_path, ("viz",)))
+  viz = read_recording(tmp_path / "viz/take.rrd")
+  assert viz.properties["retargeting"]["omniroto_commit"][0] == "the old one"

@@ -91,8 +91,11 @@ def test_missing_boxes_and_span_object_names_round_trip(start, stop, count):
     _, restored = read_robot(read_recording(root / "lite_pro/test.rrd"))
     assert restored[0].objects == solution.objects
     with open_recording(root, "viz", "test", properties) as stream:
-      write_viz(stream, None, [], restored, [], human, objects, [(0.0, "move")])
-    boxes = read_recording(root / "viz/test.rrd").series["/viz/objects/boxes"]
-    for frame, values in enumerate(boxes["quaternions"]):
+      write_viz(stream, None, [], restored, [], human, objects, [(0.0, "move")], {})
+    series = read_recording(root / "viz/test.rrd").series
+    if not np.isfinite(objects.quat[..., 0]).any():
+      assert "/viz/objects/boxes" not in series
+      return
+    for frame, values in enumerate(series["/viz/objects/boxes"]["quaternions"]):
       assert values.size == 4 * np.isfinite(objects.quat[:, frame, 0]).sum()
       assert np.isfinite(values).all()

@@ -61,6 +61,15 @@ class Span:
   lowest: np.ndarray
 
 
+def slide_speed(position: np.ndarray, rotation: np.ndarray, point: np.ndarray) -> np.ndarray:
+  """How fast the part of a foot at `point` (foot frame, one per frame) moves, in meters per frame.
+
+  The lowest point of a flat sole jumps between its corners, so its own path says nothing about the foot.
+  """
+  velocity = np.gradient(position, axis=0) + np.einsum("tij,tj->ti", np.gradient(rotation, axis=0), point)
+  return np.linalg.norm(velocity, axis=-1)
+
+
 class Kinematics:
   def __init__(self, model_path: str):
     self.model = mujoco.MjModel.from_xml_path(model_path)
@@ -87,10 +96,12 @@ class Kinematics:
       points.append(self.model.geom_pos[geom] + self.model.mesh_vert[start : start + count] @ rotation.T)
     return np.concatenate(points)
 
-  def run(self, qpos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+  def run(self, qpos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     frames = len(qpos)
     key_pos, key_quat = np.empty((frames, len(KEY_BODIES), 3)), np.empty((frames, len(KEY_BODIES), 4))
     soles, lowest = np.empty((frames, len(FEET), 3)), np.empty(frames)
+    position, rotation = np.empty((len(FEET), frames, 3)), np.empty((len(FEET), frames, 3, 3))
+    point = np.empty((len(FEET), frames, 3))
     for t in range(frames):
       self.data.qpos[:] = qpos[t]
       mujoco.mj_kinematics(self.model, self.data)
@@ -98,9 +109,12 @@ class Kinematics:
       key_quat[t] = self.data.xquat[self.key_ids[:, 1]]
       lowest[t] = self.data.xpos[self.body_ids, 2].min()
       for f, foot in enumerate(self.foot_ids):
-        world = self.data.xpos[foot] + self.soles[f] @ self.data.xmat[foot].reshape(3, 3).T
-        soles[t, f] = world[np.argmin(world[:, 2])]
-    return key_pos, np.where(key_quat[..., :1] < 0.0, -key_quat, key_quat), soles, lowest
+        position[f, t], rotation[f, t] = self.data.xpos[foot], self.data.xmat[foot].reshape(3, 3)
+        world = position[f, t] + self.soles[f] @ rotation[f, t].T
+        low = np.argmin(world[:, 2])
+        soles[t, f], point[f, t] = world[low], self.soles[f][low]
+    slide = FPS * np.stack([slide_speed(*foot) for foot in zip(position, rotation, point, strict=True)], axis=1)
+    return key_pos, np.where(key_quat[..., :1] < 0.0, -key_quat, key_quat), soles, slide, lowest
 
 
 def angular_velocity(quat: np.ndarray, fps: float) -> np.ndarray:
@@ -125,7 +139,7 @@ def span_fields(solution: Solution, kinematics: Kinematics) -> Span:
   linear = np.gradient(qpos[:, :3], 1.0 / FPS, axis=0)
   angular = angular_velocity(qpos[:, 3:7], FPS)
   joint_velocity = np.gradient(qpos[:, 7:], 1.0 / FPS, axis=0)
-  key_pos, key_quat, soles, lowest = kinematics.run(qpos)
+  key_pos, key_quat, soles, slide, lowest = kinematics.run(qpos)
 
   w, x, y, z = qpos[:, 3:7].T
   yaw = np.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
@@ -144,8 +158,7 @@ def span_fields(solution: Solution, kinematics: Kinematics) -> Span:
     half,
   )
   tilt = np.arccos(np.clip(1.0 - 2.0 * (x * x + y * y), -1.0, 1.0))
-  speed = np.linalg.norm(np.gradient(soles, axis=0), axis=-1) * FPS
-  planted = (speed < CONTACT_SPEED) & (soles[..., 2] - np.percentile(soles[..., 2], 5, axis=0) < CONTACT_HEIGHT)
+  planted = (slide < CONTACT_SPEED) & (soles[..., 2] - np.percentile(soles[..., 2], 5, axis=0) < CONTACT_HEIGHT)
   masks = np.stack(
     [
       (tilt < MAX_TILT) & (labels[:, 3] >= MIN_HEIGHT),

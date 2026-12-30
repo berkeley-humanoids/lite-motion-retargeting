@@ -1,6 +1,7 @@
 import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from test_layers import random_take
 
 from lite_motion_retargeting.meshes import drawn_mesh, read_obj, shade
 from lite_motion_retargeting.recording import open_recording, read_recording, timelines
@@ -37,8 +38,6 @@ def test_two_sides_of_a_sheet_are_drawn_once(tmp_path):
 @settings(max_examples=10, deadline=None)
 @given(st.floats(0.001, 100.0), st.floats(0.1, 1.0), st.integers(0, 9))
 def test_shapes_have_the_size_of_the_box(tmp_path_factory, unit, scale, lost):
-  from test_layers import random_take
-
   folder = tmp_path_factory.mktemp("shapes")
   (folder / "cube.obj").write_text(CUBE)
   _, objects = random_take(frames=10, count=2)

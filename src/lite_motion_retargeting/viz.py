@@ -19,6 +19,8 @@ CAMERA = "/camera"
 LENS = "/camera/lens"
 AUDIO = "/audio"
 CAMERA_IMAGE = (1920, 1080)
+# How far the 3D view starts from a robot without objects, in meters.
+EYE_DISTANCE = 2.2
 DRAW_FPS = 30
 ROBOT_NAME = "lite_pro"
 OBJECT_COLOR = (90, 140, 230)
@@ -308,7 +310,16 @@ def write_blueprint(dataset: Path) -> None:
           name="Lite Pro",
           contents=[f"/{ROBOT_NAME}/**", "/viz/**"],
           spatial_information=rrb.SpatialInformation(target_frame=WORLD),
-          overrides={"/viz/human/body19": rrb.EntityBehavior(visible=False)},
+          overrides={
+            "/viz/human/body19": rrb.EntityBehavior(visible=False),
+            # The view has no distance setting. It stands off by 1.5 times the half-diagonal of what it draws, which
+            # cuts off the head and feet of a lone robot. Two invisible points above and below the pelvis make it step
+            # back: the viewer counts points as twice as far apart as they are, hence the 3.
+            "/viz/base": [
+              rr.CoordinateFrame(frame="pelvis"),
+              rr.Points3D(np.outer([-1.0, 1.0], [0.0, 0.0, EYE_DISTANCE / 3.0]), radii=0.0, colors=[0, 0, 0, 0]),
+            ],
+          },
         ),
         rrb.Vertical(
           rrb.TimeSeriesView(origin="/s0/velocity_labels", name="velocity labels"),
